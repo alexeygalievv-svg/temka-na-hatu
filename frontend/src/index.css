@@ -1361,7 +1361,7 @@ body::after {
   background: var(--card);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-deep);
-  padding: 8px 0 12px;
+  padding: 8px 0 0;
   max-height: calc(100% - 24px);
   overflow: hidden;
 }
@@ -1379,7 +1379,8 @@ body::after {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  padding: 0 22px;
+  /* Снизу запас под тень кнопок, чтобы она мягко растворялась, а не обрезалась краем. */
+  padding: 0 22px 34px;
 }
 
 .memory-card__counter {
@@ -1457,7 +1458,7 @@ body::after {
 .memory-card__actions {
   display: flex;
   gap: 10px;
-  padding: 16px 0 0;
+  padding: 20px 0 0;
 }
 
 .viewer__tour-dock {

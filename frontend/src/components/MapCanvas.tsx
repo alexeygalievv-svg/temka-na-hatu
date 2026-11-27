@@ -778,12 +778,30 @@ export function MapCanvas({
         if (!cancelled) setError(err.message);
       });
 
-    const handleResize = () => mapRef.current?.container.fitToViewport();
+    // Перемеряем карту, когда меняется размер её контейнера (клавиатура, поворот,
+    // разворот мини-приложения). Событие окна приходит раньше, чем меняется вёрстка,
+    // и карта оставалась отрисованной на пол-экрана.
+    let resizeFrame = 0;
+    let resizeTimer = 0;
+    const handleResize = () => {
+      window.cancelAnimationFrame(resizeFrame);
+      window.clearTimeout(resizeTimer);
+      resizeFrame = window.requestAnimationFrame(() => mapRef.current?.container.fitToViewport());
+      resizeTimer = window.setTimeout(() => mapRef.current?.container.fitToViewport(), 350);
+    };
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && containerRef.current
+        ? new ResizeObserver(handleResize)
+        : null;
+    if (resizeObserver && containerRef.current) resizeObserver.observe(containerRef.current);
     window.addEventListener('resize', handleResize);
 
     return () => {
       cancelled = true;
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+      window.cancelAnimationFrame(resizeFrame);
+      window.clearTimeout(resizeTimer);
       detachDiag?.();
       readyWaitersRef.current.forEach((resolve) => resolve());
       readyWaitersRef.current.clear();

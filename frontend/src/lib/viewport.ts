@@ -19,6 +19,9 @@ const LOCKED = '#root, .app, .screen, .builder, .viewer, .sheet';
 let stableHeight = 0;
 let keyboard = 0;
 let frame = 0;
+/** Время последнего ухода фокуса из поля: ещё ~0.8с клавиатура может закрываться. */
+let lastBlur = 0;
+const KEYBOARD_SETTLE_MS = 800;
 
 function isTyping(): boolean {
   const active = document.activeElement;
@@ -45,8 +48,10 @@ function measure() {
   const inner = window.innerHeight;
   const typing = isTyping();
 
-  if (!typing || stableHeight === 0) stableHeight = inner;
-  else stableHeight = Math.max(stableHeight, inner);
+  const keyboardMayBeOpen = typing || keyboard > 0 || Date.now() - lastBlur < KEYBOARD_SETTLE_MS;
+  // Расти можно всегда; уменьшаться — только когда клавиатуры точно нет
+  // (например, мини-приложение свернули до половины экрана).
+  if (stableHeight === 0 || inner > stableHeight || !keyboardMayBeOpen) stableHeight = inner;
 
   const overlap = Math.max(0, Math.round(stableHeight - visibleBottom()));
   const next = typing && overlap > MIN_KEYBOARD ? overlap : 0;
@@ -74,9 +79,11 @@ export function initViewport(): void {
   window.visualViewport?.addEventListener('scroll', schedule);
   document.addEventListener('focusin', schedule);
   document.addEventListener('focusout', () => {
+    lastBlur = Date.now();
     schedule();
     window.setTimeout(schedule, 150);
     window.setTimeout(schedule, 450);
+    window.setTimeout(schedule, KEYBOARD_SETTLE_MS + 50);
   });
   window.addEventListener('orientationchange', () => {
     stableHeight = 0;
