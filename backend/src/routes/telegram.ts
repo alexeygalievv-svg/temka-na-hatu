@@ -4,14 +4,11 @@ import { supabase } from '../supabase.js';
 import {
   builderOpenLink,
   escapeHtml,
-  legalPageUrl,
   mapBotStartLink,
   mapOpenLink,
   mapShareLink,
   sendMessage,
 } from '../telegramBot.js';
-
-const SUPPORT_EMAIL = 'forsomeonespecial@mail.ru';
 
 interface TelegramUser {
   id: number;
@@ -30,16 +27,9 @@ interface TelegramUpdate {
   message?: TelegramMessage;
 }
 
-function docsKeyboard() {
+function startKeyboard() {
   return {
-    inline_keyboard: [
-      [{ text: 'Создать карту', url: builderOpenLink() }],
-      [{ text: 'Пользовательское соглашение', url: legalPageUrl('terms') }],
-      [{ text: 'Политика конфиденциальности', url: legalPageUrl('privacy') }],
-      [{ text: 'Цены и тарифы', url: legalPageUrl('prices') }],
-      [{ text: 'Оплатить / Купить', url: legalPageUrl('pay') }],
-      [{ text: 'Поддержка', url: legalPageUrl('contacts') }],
-    ],
+    inline_keyboard: [[{ text: 'Создать карту', url: builderOpenLink() }]],
   };
 }
 
@@ -77,64 +67,9 @@ async function handleStart(chatId: number, payload: string | undefined): Promise
 
   await sendMessage(
     chatId,
-    'Соберите карту ваших мест с фото и историями — и отправьте её близкому человеку.\n\nТариф: публикация одной карты.\nЦена: 149 ₽.\nПоддержка: ' +
-      SUPPORT_EMAIL,
-    { reply_markup: docsKeyboard() },
+    'Соберите карту ваших мест с фото и историями — и отправьте её близкому человеку.\n\nОтметьте места на карте, добавьте фото и пару слов, а потом получите ссылку — это бесплатно.',
+    { reply_markup: startKeyboard() },
   );
-}
-
-async function handleDocsCommand(chatId: number, command: string): Promise<void> {
-  if (command === '/terms') {
-    await sendMessage(chatId, 'Пользовательское соглашение сервиса «Карта воспоминаний»:', {
-      reply_markup: {
-        inline_keyboard: [[{ text: 'Открыть соглашение', url: legalPageUrl('terms') }]],
-      },
-    });
-    return;
-  }
-  if (command === '/privacy') {
-    await sendMessage(chatId, 'Политика конфиденциальности сервиса «Карта воспоминаний»:', {
-      reply_markup: {
-        inline_keyboard: [[{ text: 'Открыть политику', url: legalPageUrl('privacy') }]],
-      },
-    });
-    return;
-  }
-  if (command === '/prices') {
-    await sendMessage(
-      chatId,
-      'Публикация одной карты воспоминаний — 149 ₽. Цена окончательная, доплат нет.',
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Открыть цены и тарифы', url: legalPageUrl('prices') }]],
-        },
-      },
-    );
-    return;
-  }
-  if (command === '/pay') {
-    await sendMessage(
-      chatId,
-      'Тариф: публикация одной карты воспоминаний.\nЦена: 149 ₽.\nНажмите кнопку, чтобы перейти к оплате.',
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Оплатить / Купить', url: legalPageUrl('pay') }]],
-        },
-      },
-    );
-    return;
-  }
-  if (command === '/support') {
-    await sendMessage(
-      chatId,
-      `Служба поддержки: ${SUPPORT_EMAIL}\nПо вопросам услуги, оплаты и возврата пишите на эту почту.`,
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Контакты поддержки', url: legalPageUrl('contacts') }]],
-        },
-      },
-    );
-  }
 }
 
 export async function telegramRoutes(app: FastifyInstance) {
@@ -159,14 +94,6 @@ export async function telegramRoutes(app: FastifyInstance) {
       if (command === '/start') {
         const payload = text.split(/\s+/).slice(1).join(' ') || undefined;
         await handleStart(message.chat.id, payload);
-      } else if (
-        command === '/terms' ||
-        command === '/privacy' ||
-        command === '/prices' ||
-        command === '/pay' ||
-        command === '/support'
-      ) {
-        await handleDocsCommand(message.chat.id, command);
       }
     } catch (error) {
       app.log.error(error, 'Telegram command handler failed');

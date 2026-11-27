@@ -19,9 +19,11 @@ function miniAppUrl(startapp?: string): string {
   return `${base}?startapp=${encodeURIComponent(startapp)}`;
 }
 
-/** Ссылка на карту — открывает Mini App сразу на нужной карте. */
+/** Окно «Поделиться» в Telegram со ссылкой на карту. */
 export function mapShareLink(mapId: string): string {
-  return miniAppUrl(mapStartParam(mapId));
+  const url = encodeURIComponent(miniAppUrl(mapStartParam(mapId)));
+  const text = encodeURIComponent('Я собрал для тебя карту наших мест');
+  return `https://t.me/share/url?url=${url}&text=${text}`;
 }
 
 /** Прямое открытие Mini App на карте. */
@@ -78,17 +80,6 @@ export async function setBotCommands(): Promise<void> {
   await callTelegram('setMyCommands', {
     commands: [
       { command: 'start', description: 'Создать карту' },
-      { command: 'terms', description: 'Пользовательское соглашение' },
-      { command: 'privacy', description: 'Политика конфиденциальности' },
-      { command: 'prices', description: 'Цены и тарифы' },
-      { command: 'pay', description: 'Оплатить / Купить' },
-      { command: 'support', description: 'Поддержка' },
     ],
   });
-}
-
-export function legalPageUrl(
-  page: 'terms' | 'privacy' | 'prices' | 'contacts' | 'pay',
-): string {
-  return `${env.publicAppUrl}/?page=${page}`;
 }

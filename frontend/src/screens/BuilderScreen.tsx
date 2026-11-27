@@ -9,8 +9,6 @@ import { PointEditorSheet } from './PointEditorSheet';
 import { PointListSheet } from './PointListSheet';
 import { IntroEditorSheet } from './IntroEditorSheet';
 import { blurOnEnter, hideSoftKeyboard } from '../lib/keyboard';
-import { PUBLICATION_PRICE_RUB } from '../lib/pricing';
-import { LegalLinks } from '../components/LegalLinks';
 
 const MOSCOW = { lat: 55.7512, lng: 37.6184 };
 const ONBOARDING_KEY = 'builder-onboarding-seen';
@@ -148,7 +146,6 @@ export function BuilderScreen({
       />
 
       <header className="builder__header">
-        <LegalLinks compact className="legal-buttons legal-buttons--compact" />
         <div className="builder__header-top">
           <span className="builder__eyebrow">Карта воспоминаний</span>
           {(points.length > 0 || intro.photoFile || intro.photoPreview) && (
@@ -186,7 +183,7 @@ export function BuilderScreen({
           Предпросмотр
         </Button>
         <Button onClick={onPublish} disabled={points.length === 0 || publishing !== null}>
-          Оплатить {PUBLICATION_PRICE_RUB} рублей
+          Получить ссылку
         </Button>
       </footer>
 
@@ -197,7 +194,7 @@ export function BuilderScreen({
         intro={intro}
         pointCount={points.length}
         onAuthorNameChange={onAuthorNameChange}
-          onIntroChange={onIntroChange}
+        onIntroChange={onIntroChange}
         onClose={() => setIntroOpen(false)}
       />
 

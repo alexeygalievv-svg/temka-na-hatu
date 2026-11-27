@@ -10,14 +10,10 @@ import { BuilderScreen } from './screens/BuilderScreen';
 import { PreviewScreen } from './screens/PreviewScreen';
 import { ViewerScreen } from './screens/ViewerScreen';
 import { LinkScreen } from './screens/LinkScreen';
-import { isLegalPath, isPayPath } from './lib/legal';
-import { LegalScreen } from './screens/LegalScreen';
-import { PayScreen } from './screens/PayScreen';
 
 type Route =
   | { name: 'builder' }
   | { name: 'preview' }
-  | { name: 'pay' }
   | { name: 'link'; link: string }
   | { name: 'viewer'; mapId: string };
 
@@ -43,7 +39,6 @@ export default function App() {
 
   const [route, setRoute] = useState<Route>(() => {
     if (viewMapId) return { name: 'viewer', mapId: viewMapId };
-    if (isPayPath()) return { name: 'pay' };
     return { name: 'builder' };
   });
   const [mapTitle, setMapTitle] = useState('Наши места');
@@ -55,6 +50,7 @@ export default function App() {
   const [publishError, setPublishError] = useState<string | null>(null);
   const draftRef = useRef({ mapTitle, authorName, intro, points });
   draftRef.current = { mapTitle, authorName, intro, points };
+  const lastPublishedRef = useRef<{ link: string; signature: string } | null>(null);
 
   function patchIntro(patch: Partial<IntroSettings>) {
     setIntro((prev) => {
@@ -185,7 +181,30 @@ export default function App() {
     }
   }
 
-  void publish;
+  /** Отпечаток содержимого карты — чтобы не создавать дубликат, если ничего не менялось. */
+  function draftSignature(draft: typeof draftRef.current): string {
+    return JSON.stringify({
+      t: draft.mapTitle.trim(),
+      a: draft.authorName.trim(),
+      i: [draft.intro.eyebrow, draft.intro.message, draft.intro.buttonText, draft.intro.photoPreview],
+      p: draft.points.map((p) => [p.title, p.description, p.lat, p.lng, p.happenedOn, p.photoPreview]),
+    });
+  }
+
+  async function handlePublish() {
+    const last = lastPublishedRef.current;
+    if (last && last.signature === draftSignature(draftRef.current)) {
+      setRoute({ name: 'link', link: last.link });
+      return;
+    }
+    try {
+      const { link } = await publish();
+      lastPublishedRef.current = { link, signature: draftSignature(draftRef.current) };
+      setRoute({ name: 'link', link });
+    } catch {
+      // ошибка уже показана тостом в конструкторе
+    }
+  }
 
   function resetAll() {
     points.forEach((point) => {
@@ -193,6 +212,7 @@ export default function App() {
     });
     if (intro.photoPreview?.startsWith('blob:')) URL.revokeObjectURL(intro.photoPreview);
     clearDraft();
+    lastPublishedRef.current = null;
     setMapTitle('Наши места');
     setAuthorName(getUserName() ?? '');
     setIntro(DEFAULT_INTRO);
@@ -201,22 +221,6 @@ export default function App() {
     setPublishing(null);
     setRoute({ name: 'builder' });
     haptic('soft');
-  }
-
-  if (isLegalPath()) {
-    return (
-      <div className="app">
-        <LegalScreen />
-      </div>
-    );
-  }
-
-  if (isPayPath() && route.name !== 'pay') {
-    return (
-      <div className="app">
-        <PayScreen />
-      </div>
-    );
   }
 
   return (
@@ -234,10 +238,7 @@ export default function App() {
               points={points}
               onPointsChange={setPoints}
               onPreview={() => setRoute({ name: 'preview' })}
-              onPublish={() => {
-                setPublishError(null);
-                setRoute({ name: 'pay' });
-              }}
+              onPublish={() => void handlePublish()}
               onReset={resetAll}
               publishing={publishing}
               publishError={publishError}
@@ -252,14 +253,6 @@ export default function App() {
               authorName={authorName}
               intro={intro}
               points={points}
-              onBack={() => setRoute({ name: 'builder' })}
-            />
-          </Screen>
-        )}
-        {route.name === 'pay' && (
-          <Screen key="pay">
-            <PayScreen
-              mapTitle={mapTitle}
               onBack={() => setRoute({ name: 'builder' })}
             />
           </Screen>
