@@ -604,11 +604,12 @@ body::after {
 }
 
 .editor__photo img {
-  width: 100%;
-  max-height: 340px;
+  width: auto;
+  max-width: 100%;
   height: auto;
-  object-fit: contain;
+  max-height: 340px;
   display: block;
+  border-radius: calc(var(--radius-md) - 4px);
 }
 
 .editor__photo-empty {
@@ -1362,36 +1363,42 @@ body::after {
   margin-bottom: 14px;
 }
 
+/* Полароид подстраивается под пропорции снимка: рамка обнимает фото без пустых полей. */
 .memory-card__photo {
   position: relative;
+  display: block;
+  width: -webkit-fit-content;
+  width: fit-content;
   background: #fff;
-  padding: 10px 10px 26px;
+  padding: 10px 10px 28px;
   border-radius: 6px;
   box-shadow: 0 8px 26px rgba(58, 40, 25, 0.22);
   margin: 0 auto 20px;
-  width: min(100%, 300px);
-  aspect-ratio: 4 / 5;
-  max-height: 38vh;
-  overflow: hidden;
+  max-width: 100%;
 }
 
 .memory-card__photo img {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 10px;
-  bottom: 26px;
-  width: calc(100% - 20px);
-  height: calc(100% - 36px);
-  object-fit: contain;
   display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(44vh, 440px);
   border-radius: 2px;
   opacity: 1;
   transition: opacity 0.4s var(--ease-out);
 }
 
+/* Пока фото грузится, держим аккуратный пустой полароид, чтобы карточка не прыгала с нуля. */
+.memory-card__photo.is-loading {
+  width: min(100%, 280px);
+}
+
 .memory-card__photo.is-loading img {
   opacity: 0;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  max-height: min(36vh, 340px);
+  object-fit: cover;
 }
 
 .memory-card__title {
