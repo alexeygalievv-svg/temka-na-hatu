@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { hideSoftKeyboard } from '../lib/keyboard';
 import { useSheetReady } from '../lib/sheetOpen';
+import { keyboardHeight, VIEWPORT_EVENT } from '../lib/viewport';
 
 interface SheetProps {
   open: boolean;
@@ -10,73 +11,56 @@ interface SheetProps {
   children: ReactNode;
 }
 
-function keyboardOverlap(): number {
-  const viewport = window.visualViewport;
-  if (!viewport) return 0;
-  return Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-}
-
+/** Плавно докручивает поле до видимой области панели, без рывков. */
 function scrollFieldIntoView(field: HTMLElement, scroller: HTMLElement) {
   const fieldBox = field.getBoundingClientRect();
   const scrollerBox = scroller.getBoundingClientRect();
-  const padding = 18;
+  const padding = 20;
+  let delta = 0;
   if (fieldBox.top < scrollerBox.top + padding) {
-    scroller.scrollTop -= scrollerBox.top + padding - fieldBox.top;
-    return;
+    delta = fieldBox.top - (scrollerBox.top + padding);
+  } else if (fieldBox.bottom > scrollerBox.bottom - padding) {
+    delta = Math.min(
+      fieldBox.bottom - (scrollerBox.bottom - padding),
+      fieldBox.top - (scrollerBox.top + padding),
+    );
   }
-  if (fieldBox.bottom > scrollerBox.bottom - padding) {
-    scroller.scrollTop += fieldBox.bottom - (scrollerBox.bottom - padding);
-  }
+  if (Math.abs(delta) < 2) return;
+  scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
 }
 
 /** Нижняя панель: свайп вниз только за ручку, содержимое свободно скроллится. */
 export function Sheet({ open, onClose, title, children }: SheetProps) {
   const dragControls = useDragControls();
-  const sheetRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const ready = useSheetReady(open && title ? title : open ? 'sheet' : false);
 
   useEffect(() => {
     if (!open) return;
-    const sheet = sheetRef.current;
     const body = bodyRef.current;
-    if (!sheet || !body) return;
+    if (!body) return;
+    let timer = 0;
 
-    const liftForKeyboard = () => {
-      const overlap = keyboardOverlap();
-      sheet.style.bottom = overlap > 8 ? `${overlap}px` : '0px';
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        body.contains(active) &&
-        active.matches('input, textarea')
-      ) {
-        scrollFieldIntoView(active, body);
-      }
+    const revealActive = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && body.contains(active) && active.matches('input, textarea')) {
+          scrollFieldIntoView(active, body);
+        }
+      }, delay);
     };
 
-    const onFocus = (event: FocusEvent) => {
-      const field = event.target;
-      if (!(field instanceof HTMLElement) || !field.matches('input, textarea')) return;
-      window.setTimeout(() => {
-        liftForKeyboard();
-        scrollFieldIntoView(field, body);
-      }, 80);
-      window.setTimeout(() => scrollFieldIntoView(field, body), 360);
-    };
+    // Ждём, пока панель доедет над клавиатурой (переход ~0.32с), и только потом докручиваем.
+    const onFocus = () => revealActive(keyboardHeight() > 0 ? 60 : 340);
+    const onViewport = () => revealActive(340);
 
-    liftForKeyboard();
     body.addEventListener('focusin', onFocus);
-    window.visualViewport?.addEventListener('resize', liftForKeyboard);
-    window.visualViewport?.addEventListener('scroll', liftForKeyboard);
-    window.addEventListener('resize', liftForKeyboard);
-
+    window.addEventListener(VIEWPORT_EVENT, onViewport);
     return () => {
+      window.clearTimeout(timer);
       body.removeEventListener('focusin', onFocus);
-      window.visualViewport?.removeEventListener('resize', liftForKeyboard);
-      window.visualViewport?.removeEventListener('scroll', liftForKeyboard);
-      window.removeEventListener('resize', liftForKeyboard);
-      sheet.style.bottom = '';
+      window.removeEventListener(VIEWPORT_EVENT, onViewport);
     };
   }, [open]);
 
@@ -94,7 +78,6 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
             onClick={ready ? onClose : undefined}
           />
           <motion.div
-            ref={sheetRef}
             className="sheet"
             role="dialog"
             initial={{ y: '105%' }}

@@ -34,7 +34,38 @@ function dataUrlToFile(dataUrl: string, filename: string): File {
   return new File([bytes], filename, { type: mime });
 }
 
-async function persistablePhoto(
+/**
+ * Сжатие фото для черновика дорогое — кэшируем результат, чтобы сохранение
+ * при вводе текста не пережимало все снимки заново и не подтормаживало ввод.
+ */
+const filePhotoCache = new WeakMap<File, Promise<string | null>>();
+const previewPhotoCache = new Map<string, Promise<string | null>>();
+
+function persistablePhoto(
+  file: File | null | undefined,
+  preview: string | null | undefined,
+): Promise<string | null> {
+  if (isRemoteUrl(preview)) return Promise.resolve(preview ?? null);
+  if (preview?.startsWith('data:image/') && preview.length < 180_000) return Promise.resolve(preview);
+  if (file instanceof File && file.size > 0) {
+    let cached = filePhotoCache.get(file);
+    if (!cached) {
+      cached = computePersistablePhoto(file, preview);
+      filePhotoCache.set(file, cached);
+    }
+    return cached;
+  }
+  if (!preview) return Promise.resolve(null);
+  let cached = previewPhotoCache.get(preview);
+  if (!cached) {
+    cached = computePersistablePhoto(file, preview);
+    if (previewPhotoCache.size > 60) previewPhotoCache.clear();
+    previewPhotoCache.set(preview, cached);
+  }
+  return cached;
+}
+
+async function computePersistablePhoto(
   file: File | null | undefined,
   preview: string | null | undefined,
 ): Promise<string | null> {
@@ -192,11 +223,19 @@ export function saveDraftDebounced(draft: {
   if (saveTimer) clearTimeout(saveTimer);
   const snapshot = draft;
   saveTimer = setTimeout(() => {
-    const gen = ++persistGen;
-    void persistDraft(snapshot).then(() => {
-      if (gen !== persistGen) return;
-    });
-  }, 400);
+    const run = () => {
+      const gen = ++persistGen;
+      void persistDraft(snapshot).then(() => {
+        if (gen !== persistGen) return;
+      });
+    };
+    // Пишем черновик, когда браузер свободен, — ввод и анимации не ждут localStorage.
+    const idle = (window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    if (idle) idle(run, { timeout: 1500 });
+    else run();
+  }, 700);
 }
 
 export async function saveDraftNow(draft: {

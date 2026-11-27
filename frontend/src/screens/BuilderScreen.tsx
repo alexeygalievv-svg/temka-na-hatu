@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { DraftPoint, IntroSettings, PublishProgress } from '../types';
 import { haptic } from '../telegram';
@@ -67,6 +67,21 @@ export function BuilderScreen({
   );
 
   const selected = points.find((p) => p.id === selectedId) ?? null;
+
+  // Метки зависят только от координат и выбора — ввод текста не трогает карту.
+  const pinsKey = points.map((p) => `${p.id}:${p.lat}:${p.lng}`).join('|');
+  const pins = useMemo(
+    () =>
+      points.map((p, i) => ({
+        id: p.id,
+        lat: p.lat,
+        lng: p.lng,
+        label: String(i + 1),
+        active: p.id === selectedId,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pinsKey, selectedId],
+  );
   const selectedIndex = selected ? points.indexOf(selected) : -1;
 
   useEffect(() => {
@@ -134,13 +149,7 @@ export function BuilderScreen({
         ref={mapRef}
         initialCenter={points[0] ?? MOSCOW}
         initialZoom={12}
-        pins={points.map((p, i) => ({
-          id: p.id,
-          lat: p.lat,
-          lng: p.lng,
-          label: String(i + 1),
-          active: p.id === selectedId,
-        }))}
+        pins={pins}
         onMapClick={handleMapClick}
         onPinClick={(id) => setSelectedId(id)}
       />
