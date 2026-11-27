@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import type { MemoryMapData } from '../types';
 import { normalizeIntro } from '../types';
-import { fetchMap } from '../api';
+import { fetchMap, fetchMapAccess, type MapAccess } from '../api';
 import { ViewerExperience } from './ViewerExperience';
+import { SubscribeGate } from '../components/SubscribeGate';
 
 interface ViewerScreenProps {
   mapId: string;
@@ -12,9 +13,18 @@ interface ViewerScreenProps {
 export function ViewerScreen({ mapId }: ViewerScreenProps) {
   const [data, setData] = useState<MemoryMapData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [access, setAccess] = useState<MapAccess | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    // Если проверка недоступна (например, открыли вне Telegram) — не блокируем карту.
+    fetchMapAccess(mapId)
+      .then((result) => {
+        if (!cancelled) setAccess(result);
+      })
+      .catch(() => {
+        if (!cancelled) setAccess({ allowed: true, channel: null, channelUrl: null });
+      });
     fetchMap(mapId)
       .then((map) => {
         if (!cancelled) setData(map);
@@ -36,7 +46,7 @@ export function ViewerScreen({ mapId }: ViewerScreenProps) {
     );
   }
 
-  if (!data) {
+  if (!data || !access) {
     return (
       <div className="status-screen">
         <motion.div
@@ -46,6 +56,22 @@ export function ViewerScreen({ mapId }: ViewerScreenProps) {
         />
         <p>Открываем карту…</p>
       </div>
+    );
+  }
+
+  if (!access.allowed && access.channel && access.channelUrl) {
+    return (
+      <SubscribeGate
+        channel={access.channel}
+        channelUrl={access.channelUrl}
+        mapTitle={data.title}
+        authorName={data.authorName}
+        onCheck={async () => {
+          const next = await fetchMapAccess(mapId);
+          setAccess(next);
+          return next.allowed;
+        }}
+      />
     );
   }
 

@@ -149,6 +149,19 @@ export async function copyText(text: string, fromInput?: HTMLInputElement | null
   return false;
 }
 
+/** Открыть t.me-ссылку внутри Telegram (канал, бот), мини-приложение не закрывается. */
+export function openTgLink(url: string): void {
+  try {
+    if (openTelegramLink.isAvailable()) {
+      openTelegramLink(url);
+      return;
+    }
+  } catch {
+    /* не в Telegram */
+  }
+  window.open(url, '_blank');
+}
+
 /** Открыть диалог «поделиться ссылкой» в Telegram. */
 export function shareLink(url: string, text: string): void {
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;

@@ -5,6 +5,7 @@ import { env } from '../env.js';
 import { supabase } from '../supabase.js';
 import { validateInitData, type TelegramUser } from '../telegramAuth.js';
 import { escapeHtml, mapOpenLink, mapShareLink, sendMessage } from '../telegramBot.js';
+import { checkSubscription } from '../subscription.js';
 
 /** Только буквы и цифры — безопасно для параметра startapp. */
 const generateMapId = customAlphabet('0123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz', 12);
@@ -334,6 +335,26 @@ export async function mapRoutes(app: FastifyInstance) {
 
     const { data } = supabase.storage.from(env.storageBucket).getPublicUrl(path);
     return reply.code(201).send({ url: data.publicUrl });
+  });
+
+  // Можно ли текущему пользователю открыть карту (подписка на канал).
+  app.get('/api/maps/:id/access', async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { id: mapId } = request.params as { id: string };
+
+    // Автор смотрит свою карту без условий.
+    const { data: map } = await supabase
+      .from('maps')
+      .select('owner_tg_id')
+      .eq('id', mapId)
+      .maybeSingle();
+    if (map && Number(map.owner_tg_id) === user.id) {
+      return { allowed: true, channel: null, channelUrl: null };
+    }
+    if (user === DEV_USER) return { allowed: true, channel: null, channelUrl: null };
+
+    return checkSubscription(user.id);
   });
 
   // Получение карты с точками (публичный доступ для получателя)

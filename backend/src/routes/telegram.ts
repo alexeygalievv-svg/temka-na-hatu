@@ -9,6 +9,7 @@ import {
   mapShareLink,
   sendMessage,
 } from '../telegramBot.js';
+import { checkSubscription } from '../subscription.js';
 
 interface TelegramUser {
   id: number;
@@ -33,7 +34,11 @@ function startKeyboard() {
   };
 }
 
-async function handleStart(chatId: number, payload: string | undefined): Promise<void> {
+async function handleStart(
+  chatId: number,
+  payload: string | undefined,
+  userId: number | undefined,
+): Promise<void> {
   if (payload?.startsWith('map_')) {
     const mapId = payload.slice(4);
     const { data: map, error } = await supabase
@@ -52,6 +57,23 @@ async function handleStart(chatId: number, payload: string | undefined): Promise
     const intro = author
       ? `Вам подарили карту воспоминаний «${title}» от ${escapeHtml(author)}.`
       : `Вам подарили карту воспоминаний «${title}».`;
+
+    const access = userId ? await checkSubscription(userId) : null;
+    if (access && !access.allowed && access.channelUrl) {
+      await sendMessage(
+        chatId,
+        `${intro}\n\nЧтобы открыть карту, подпишитесь на канал ${escapeHtml(access.channel ?? '')}, а потом нажмите «Открыть карту».`,
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'Подписаться на канал', url: access.channelUrl }],
+              [{ text: 'Открыть карту', url: mapOpenLink(map.id) }],
+            ],
+          },
+        },
+      );
+      return;
+    }
 
     await sendMessage(chatId, `${intro}\n\nНажмите кнопку ниже, чтобы открыть карту.`, {
       reply_markup: {
@@ -93,7 +115,7 @@ export async function telegramRoutes(app: FastifyInstance) {
     try {
       if (command === '/start') {
         const payload = text.split(/\s+/).slice(1).join(' ') || undefined;
-        await handleStart(message.chat.id, payload);
+        await handleStart(message.chat.id, payload, message.from?.id);
       }
     } catch (error) {
       app.log.error(error, 'Telegram command handler failed');

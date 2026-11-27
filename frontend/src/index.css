@@ -1565,3 +1565,11 @@ body::after {
   flex-direction: column;
   gap: 10px;
 }
+
+.subscribe-gate__hint {
+  margin-top: 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--terra-deep);
+}

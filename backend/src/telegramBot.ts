@@ -68,6 +68,23 @@ export async function sendMessage(
   });
 }
 
+const SUBSCRIBED_STATUSES = new Set(['creator', 'administrator', 'member']);
+
+/** Публичная ссылка на канал из `@username`. */
+export function channelUrl(channel: string): string {
+  return `https://t.me/${channel.replace(/^@/, '')}`;
+}
+
+/** Подписан ли пользователь на канал. Бросает ошибку, если бот не может проверить. */
+export async function isChannelMember(channel: string, userId: number): Promise<boolean> {
+  const member = await callTelegram<{ status: string; is_member?: boolean }>('getChatMember', {
+    chat_id: channel,
+    user_id: userId,
+  });
+  if (SUBSCRIBED_STATUSES.has(member.status)) return true;
+  return member.status === 'restricted' && member.is_member === true;
+}
+
 export async function setWebhook(url: string, secretToken?: string): Promise<void> {
   await callTelegram('setWebhook', {
     url,

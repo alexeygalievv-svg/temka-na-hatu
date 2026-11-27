@@ -94,3 +94,16 @@ export function uploadPhoto(mapId: string, file: File) {
 export function fetchMap(mapId: string) {
   return request<MemoryMapData>(`/api/maps/${mapId}`);
 }
+
+export interface MapAccess {
+  allowed: boolean;
+  channel: string | null;
+  channelUrl: string | null;
+}
+
+/** Можно ли открыть карту: проверка подписки на канал. */
+export function fetchMapAccess(mapId: string) {
+  return request<MapAccess>(`/api/maps/${mapId}/access`, {
+    headers: authHeaders(),
+  });
+}
