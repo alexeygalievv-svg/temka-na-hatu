@@ -40,7 +40,7 @@ export function IntroEditorSheet({
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Экран открытия">
+    <Sheet tall open={open} onClose={onClose} title="Экран открытия">
       <div className="intro-editor__preview">
         <IntroOverlay
           compact

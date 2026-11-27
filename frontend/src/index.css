@@ -104,6 +104,7 @@ body::after {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  overflow: clip;
 }
 
 /* Высота не меняется, когда Android сжимает окно под клавиатуру, — карта не дёргается. */
@@ -383,29 +384,15 @@ body::after {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   box-shadow: var(--shadow-deep);
   padding: 10px 0 calc(12px + var(--safe-bottom));
-  max-height: min(88%, calc(100% - var(--kb, 0px) - var(--safe-top) - 12px));
+  max-height: 88%;
   overflow: hidden;
   touch-action: pan-y;
-  /* Подъём над клавиатурой — отдельным translate, его не трогает анимация панели. */
-  translate: 0 calc(-1 * var(--kb, 0px));
-  transition:
-    translate 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    max-height 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    padding-bottom 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, translate;
 }
 
-/* Над клавиатурой нижний отступ под «чёлку» не нужен. */
-.kb-open .sheet {
-  padding-bottom: 10px;
-}
-
-@supports not (translate: 0) {
-  .sheet {
-    translate: none;
-    bottom: var(--kb, 0px);
-    transition: bottom 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-  }
+/* Панель с полями ввода: фиксированная высота, при клавиатуре не двигается. */
+.sheet--tall {
+  height: min(90%, calc(100% - var(--safe-top) - 44px));
+  max-height: none;
 }
 
 .sheet__handle {
@@ -439,6 +426,7 @@ body::after {
   overscroll-behavior: contain;
   touch-action: pan-y;
   padding: 0 20px 28px;
+  scroll-padding: 24px 0;
 }
 
 /* ============ Конструктор / просмотр ============ */
@@ -447,6 +435,8 @@ body::after {
 .viewer {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  overflow: clip;
 }
 
 /* ============ Конструктор ============ */

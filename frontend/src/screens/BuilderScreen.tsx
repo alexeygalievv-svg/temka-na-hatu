@@ -97,6 +97,9 @@ export function BuilderScreen({
   }, [points]);
 
   function handleMapClick(coords: { lat: number; lng: number }) {
+    // Точку поставили вручную — автоподгонка карты под черновик больше не нужна,
+    // иначе после первой точки карта перескакивала.
+    mapFittedRef.current = true;
     const point: DraftPoint = {
       id: crypto.randomUUID(),
       title: '',

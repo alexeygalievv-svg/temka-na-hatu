@@ -26,7 +26,7 @@ export function PointEditorSheet({ point, index, onChange, onDelete, onClose }: 
   });
 
   return (
-    <Sheet open={point !== null} onClose={onClose} title={`Место ${index + 1}`}>
+    <Sheet tall open={point !== null} onClose={onClose} title={`Место ${index + 1}`}>
       {point && (
         <div className="editor">
           <input

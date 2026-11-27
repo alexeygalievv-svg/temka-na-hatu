@@ -2,35 +2,45 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { hideSoftKeyboard } from '../lib/keyboard';
 import { useSheetReady } from '../lib/sheetOpen';
-import { keyboardHeight, VIEWPORT_EVENT } from '../lib/viewport';
+import { keyboardHeight, VIEWPORT_EVENT, visibleBottom } from '../lib/viewport';
 
 interface SheetProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /**
+   * Высокая панель с полями ввода. Она не двигается при появлении клавиатуры:
+   * клавиатура просто перекрывает её низ, а поле докручивается над клавиатурой.
+   */
+  tall?: boolean;
   children: ReactNode;
 }
 
-/** Плавно докручивает поле до видимой области панели, без рывков. */
-function scrollFieldIntoView(field: HTMLElement, scroller: HTMLElement) {
-  const fieldBox = field.getBoundingClientRect();
-  const scrollerBox = scroller.getBoundingClientRect();
-  const padding = 20;
+const BODY_PADDING = 28;
+const FIELD_GAP = 24;
+
+function isTextField(node: Element | null): node is HTMLElement {
+  return (
+    node instanceof HTMLElement &&
+    node.matches('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea')
+  );
+}
+
+/** Плавно докручивает поле так, чтобы оно стояло над клавиатурой. */
+function revealField(field: HTMLElement, scroller: HTMLElement) {
+  const box = field.getBoundingClientRect();
+  const area = scroller.getBoundingClientRect();
+  const top = area.top + FIELD_GAP;
+  const bottom = Math.min(area.bottom, visibleBottom()) - FIELD_GAP;
   let delta = 0;
-  if (fieldBox.top < scrollerBox.top + padding) {
-    delta = fieldBox.top - (scrollerBox.top + padding);
-  } else if (fieldBox.bottom > scrollerBox.bottom - padding) {
-    delta = Math.min(
-      fieldBox.bottom - (scrollerBox.bottom - padding),
-      fieldBox.top - (scrollerBox.top + padding),
-    );
-  }
+  if (box.bottom > bottom) delta = box.bottom - bottom;
+  if (box.top - delta < top) delta = box.top - top;
   if (Math.abs(delta) < 2) return;
   scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
 }
 
 /** Нижняя панель: свайп вниз только за ручку, содержимое свободно скроллится. */
-export function Sheet({ open, onClose, title, children }: SheetProps) {
+export function Sheet({ open, onClose, title, tall, children }: SheetProps) {
   const dragControls = useDragControls();
   const bodyRef = useRef<HTMLDivElement>(null);
   const ready = useSheetReady(open && title ? title : open ? 'sheet' : false);
@@ -39,28 +49,51 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
     if (!open) return;
     const body = bodyRef.current;
     if (!body) return;
-    let timer = 0;
+    let revealTimer = 0;
+    let paddingTimer = 0;
 
     const revealActive = (delay: number) => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
+      window.clearTimeout(revealTimer);
+      revealTimer = window.setTimeout(() => {
         const active = document.activeElement;
-        if (active instanceof HTMLElement && body.contains(active) && active.matches('input, textarea')) {
-          scrollFieldIntoView(active, body);
-        }
+        if (isTextField(active) && body.contains(active)) revealField(active, body);
       }, delay);
     };
 
-    // Ждём, пока панель доедет над клавиатурой (переход ~0.32с), и только потом докручиваем.
-    const onFocus = () => revealActive(keyboardHeight() > 0 ? 60 : 340);
-    const onViewport = () => revealActive(340);
+    // Под клавиатурой оставляем место для прокрутки, чтобы любое поле можно было поднять над ней.
+    const applyKeyboard = (kb: number) => {
+      window.clearTimeout(paddingTimer);
+      if (kb > 0) {
+        body.style.paddingBottom = `${BODY_PADDING + kb}px`;
+        revealActive(30);
+        return;
+      }
+      // Клавиатура уехала: сначала плавно возвращаем прокрутку, потом убираем запас — без скачка.
+      const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight - (parseFloat(body.style.paddingBottom || '0') - BODY_PADDING));
+      if (body.scrollTop > maxScroll) body.scrollTo({ top: maxScroll, behavior: 'smooth' });
+      paddingTimer = window.setTimeout(() => {
+        body.style.paddingBottom = '';
+      }, 380);
+    };
 
+    const onFocus = (event: FocusEvent) => {
+      if (!isTextField(event.target as Element)) return;
+      // Клавиатура уже открыта (переход между полями) — докручиваем сразу.
+      if (keyboardHeight() > 0) revealActive(30);
+    };
+    const onViewport = (event: Event) => {
+      applyKeyboard((event as CustomEvent<{ keyboard: number }>).detail.keyboard);
+    };
+
+    if (keyboardHeight() > 0) applyKeyboard(keyboardHeight());
     body.addEventListener('focusin', onFocus);
     window.addEventListener(VIEWPORT_EVENT, onViewport);
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(revealTimer);
+      window.clearTimeout(paddingTimer);
       body.removeEventListener('focusin', onFocus);
       window.removeEventListener(VIEWPORT_EVENT, onViewport);
+      body.style.paddingBottom = '';
     };
   }, [open]);
 
@@ -78,12 +111,12 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
             onClick={ready ? onClose : undefined}
           />
           <motion.div
-            className="sheet"
+            className={tall ? 'sheet sheet--tall' : 'sheet'}
             role="dialog"
             initial={{ y: '105%' }}
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
-            transition={{ type: 'spring', stiffness: 320, damping: 34 }}
+            transition={{ type: 'tween', duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
             drag={ready ? 'y' : false}
             dragListener={false}
             dragControls={dragControls}
