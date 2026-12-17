@@ -534,20 +534,16 @@ export function MapCanvas({
             suppressMapOpenBlock: true,
             // Дальний перелёт отдаляет карту больше чем на 10 уровней одной анимацией.
             maxAnimationZoomDifference: 23,
-            // На телефоне дробный зум при щипке — иначе зум «ступеньками».
+            // MultiTouch сравнивает каждый шаг с предыдущим. При медленном
+            // щипке порог отбрасывал всю серию мелких изменений масштаба.
+            // Частоту API читает при подключении поведения, ещё в конструкторе.
+            multiTouchScaleTremor: 0,
+            multiTouchTremor: 0,
+            multiTouchActionsPerSecond: 120,
             avoidFractionalZoom: false,
             yandexMapDisablePoiInteractivity: true,
           },
         );
-
-        if (touch) {
-          try {
-            // Мелкая дрожь пальцев не запускает лишний пересчёт карты.
-            map.behaviors.get('multiTouch')?.options.set({ tremor: 8 });
-          } catch {
-            /* Останется чувствительность по умолчанию. */
-          }
-        }
 
         // Жесты, инерция и дробный масштаб остаются под управлением API.
         // Двойное нажатие в редакторе зарезервировано для новой точки.
