@@ -667,7 +667,9 @@ export function MapCanvas({
           cursor: fan.interactive ? 'pointer' : 'default',
           zIndex: fan.z,
           zIndexHover: fan.z,
-          interactivityModel: fan.interactive ? 'default#opaque' : 'default#silent',
+          // Яндекс проверяет попадание в метку по середине щипка.
+          // geoObject оставляет тап метке и пропускает жесты к карте.
+          interactivityModel: fan.interactive ? 'default#geoObject' : 'default#silent',
         };
 
         if (!placemark) {
@@ -677,6 +679,10 @@ export function MapCanvas({
             hasHint: false,
           });
           const ownId = pin.id;
+          // Двойной тап по метке не должен добавлять новое место под ней.
+          placemark.events.add('dblclick', (event: { stopPropagation: () => void }) => {
+            event.stopPropagation();
+          });
           placemark.events.add('click', (event: { stopPropagation: () => void }) => {
             event.stopPropagation();
             lastPinClickAtRef.current = Date.now();
