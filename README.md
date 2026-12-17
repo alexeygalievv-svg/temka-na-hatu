@@ -6,7 +6,7 @@
 
 ## Структура
 
-- `frontend/` — React + TypeScript + Vite, Framer Motion, Яндекс.Карты JS API 3.0, `@telegram-apps/sdk`
+- `frontend/` — React + TypeScript + Vite, Framer Motion, Яндекс.Карты JS API 2.1, `@telegram-apps/sdk`
 - `backend/` — Fastify + Supabase (Postgres + Storage), проверка подписи Telegram initData
 - `supabase/migrations/` — SQL-схема базы и Storage-бакет
 
@@ -40,7 +40,7 @@ npm install
 npm run dev            # http://localhost:5173
 ```
 
-Ключ Яндекс.Карт (JS API 3.0) выдаётся в
+Ключ Яндекс.Карт (JS API 2.1) выдаётся в
 [кабинете разработчика Яндекса](https://developer.tech.yandex.ru/services).
 
 ### 4. Telegram

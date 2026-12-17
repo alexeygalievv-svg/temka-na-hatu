@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Icon } from './Icon';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import type { MemoryPoint } from '../types';
 import { hasPhotoUrl } from '../lib/media';
@@ -44,6 +45,7 @@ export function MemoryCard({
   const hasActions = Boolean((onNext && nextLabel) || (onBack && backLabel));
   const photoKey = `${point?.id ?? ''}:${point?.photoUrl ?? ''}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const photoLoaded = loadedKey === photoKey;
 
   useEffect(() => {
@@ -60,7 +62,6 @@ export function MemoryCard({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            style={{ pointerEvents: canDismiss ? 'auto' : 'none' }}
             onClick={canDismiss ? onClose : undefined}
           />
           <motion.article
@@ -81,6 +82,11 @@ export function MemoryCard({
               if (info.offset.y > 100 || info.velocity.y > 500) onClose();
             }}
           >
+            {dismissible && (
+              <button type="button" className="sheet__close" aria-label="Закрыть" onClick={onClose}>
+                <Icon name="close" size={18} />
+              </button>
+            )}
             <div
               className="memory-card__handle"
               onPointerDown={(event) => {
@@ -95,7 +101,7 @@ export function MemoryCard({
             </div>
 
             <div className="memory-card__body">
-              {showPhoto && (
+              {showPhoto && failedKey !== photoKey && (
                 <figure className={photoLoaded ? 'memory-card__photo' : 'memory-card__photo is-loading'}>
                   <img
                     key={photoKey}
@@ -104,7 +110,7 @@ export function MemoryCard({
                     alt={point.title}
                     draggable={false}
                     onLoad={() => setLoadedKey(photoKey)}
-                    onError={() => setLoadedKey(photoKey)}
+                    onError={() => setFailedKey(photoKey)}
                   />
                 </figure>
               )}

@@ -2,17 +2,16 @@ import { useEffect, useState } from 'react';
 
 /** На Android открывающий тап ещё не закончился, когда панель уже на экране. */
 export function useSheetReady(openKey: string | false, delay = 480) {
-  const [ready, setReady] = useState(false);
+  const [readyKey, setReadyKey] = useState<string | false>(false);
 
   useEffect(() => {
-    if (!openKey) {
-      setReady(false);
-      return;
-    }
-    setReady(false);
-    const timer = window.setTimeout(() => setReady(true), delay);
-    return () => window.clearTimeout(timer);
+    if (!openKey) return;
+    const timer = window.setTimeout(() => setReadyKey(openKey), delay);
+    return () => {
+      window.clearTimeout(timer);
+      setReadyKey(false);
+    };
   }, [openKey, delay]);
 
-  return ready;
+  return Boolean(openKey && readyKey === openKey);
 }

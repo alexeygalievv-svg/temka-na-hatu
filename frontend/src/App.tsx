@@ -41,61 +41,45 @@ export default function App() {
     if (viewMapId) return { name: 'viewer', mapId: viewMapId };
     return { name: 'builder' };
   });
-  const [mapTitle, setMapTitle] = useState('Наши места');
-  const [authorName, setAuthorName] = useState(() => getUserName() ?? '');
-  const [intro, setIntro] = useState<IntroSettings>(DEFAULT_INTRO);
-  const [points, setPoints] = useState<DraftPoint[]>([]);
-  const [draftReady, setDraftReady] = useState(false);
+  // Подставляем черновик до создания карты, чтобы не загружать сначала Москву.
+  const [draft, setDraft] = useState(() => {
+    const saved = viewMapId ? null : loadDraft();
+    return {
+      mapTitle: saved?.mapTitle ?? 'Наши места',
+      authorName: saved?.authorName ?? getUserName() ?? '',
+      intro: saved?.intro ?? DEFAULT_INTRO,
+      points: saved ? restorePoints(saved.points) : [] as DraftPoint[],
+    };
+  });
+  const { mapTitle, authorName, intro, points } = draft;
   const [publishing, setPublishing] = useState<PublishProgress | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
-  const draftRef = useRef({ mapTitle, authorName, intro, points });
-  draftRef.current = { mapTitle, authorName, intro, points };
   const lastPublishedRef = useRef<{ link: string; signature: string } | null>(null);
 
   function patchIntro(patch: Partial<IntroSettings>) {
-    setIntro((prev) => {
-      if (
-        patch.photoPreview !== undefined &&
-        prev.photoPreview?.startsWith('blob:') &&
-        prev.photoPreview !== patch.photoPreview
-      ) {
-        URL.revokeObjectURL(prev.photoPreview);
-      }
-      return { ...prev, ...patch };
-    });
+    if (patch.photoPreview !== undefined && intro.photoPreview?.startsWith('blob:') &&
+        intro.photoPreview !== patch.photoPreview) {
+      URL.revokeObjectURL(intro.photoPreview);
+    }
+    setDraft(prev => ({ ...prev, intro: { ...prev.intro, ...patch } }));
   }
 
   useEffect(() => {
-    if (viewMapId) return;
-    const saved = loadDraft();
-    if (saved) {
-      setMapTitle(saved.mapTitle);
-      setAuthorName(saved.authorName);
-      setIntro(saved.intro ?? DEFAULT_INTRO);
-      setPoints(restorePoints(saved.points));
-    }
-    setDraftReady(true);
-  }, [viewMapId]);
+    if (!viewMapId) saveDraftDebounced(draft);
+  }, [viewMapId, draft]);
 
-  useEffect(() => {
-    if (!draftReady || viewMapId) return;
-    saveDraftDebounced({ mapTitle, authorName, intro, points });
-  }, [draftReady, viewMapId, mapTitle, authorName, intro, points]);
-
-  async function publish(): Promise<{ id: string; link: string }> {
-    const draft = draftRef.current;
+  async function publish() {
     if (draft.points.length === 0) throw new Error('Добавьте хотя бы одно место');
     if (publishing) throw new Error('Публикация уже идёт');
     setPublishError(null);
     try {
       setPublishing({ step: 'map' });
-      const storedIntro = loadDraft()?.intro;
-      const introPreview = storedIntro?.photoPreview ?? draft.intro.photoPreview;
+      const introPreview = draft.intro.photoPreview;
       let introPhotoDataUrl =
         introPreview?.startsWith('data:image/') ? introPreview : undefined;
       if (!introPhotoDataUrl) {
         const introFile = await fileFromPreview(
-          storedIntro?.photoFile ?? draft.intro.photoFile,
+          draft.intro.photoFile,
           introPreview,
           'intro.jpg',
         );
@@ -152,22 +136,11 @@ export default function App() {
       const nextIntro = createdIntroUrl
         ? { ...draft.intro, photoFile: null, photoPreview: createdIntroUrl }
         : draft.intro;
-      setIntro(nextIntro);
-      setPoints(publishedPoints);
-      draftRef.current = {
-        mapTitle: draft.mapTitle,
-        authorName: draft.authorName,
-        intro: nextIntro,
-        points: publishedPoints,
-      };
-      await saveDraftNow({
-        mapTitle: draft.mapTitle,
-        authorName: draft.authorName,
-        intro: nextIntro,
-        points: publishedPoints,
-      });
+      const published = { ...draft, intro: nextIntro, points: publishedPoints };
+      setDraft(published);
+      await saveDraftNow(published);
       haptic('medium');
-      return { id, link };
+      return { link, signature: draftSignature(published) };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Что-то пошло не так';
       if (message.includes('401') || message.toLowerCase().includes('init data')) {
@@ -182,24 +155,24 @@ export default function App() {
   }
 
   /** Отпечаток содержимого карты — чтобы не создавать дубликат, если ничего не менялось. */
-  function draftSignature(draft: typeof draftRef.current): string {
+  function draftSignature(value: typeof draft): string {
     return JSON.stringify({
-      t: draft.mapTitle.trim(),
-      a: draft.authorName.trim(),
-      i: [draft.intro.eyebrow, draft.intro.message, draft.intro.buttonText, draft.intro.photoPreview],
-      p: draft.points.map((p) => [p.title, p.description, p.lat, p.lng, p.happenedOn, p.photoPreview]),
+      t: value.mapTitle.trim(),
+      a: value.authorName.trim(),
+      i: [value.intro.eyebrow, value.intro.message, value.intro.buttonText, value.intro.photoPreview],
+      p: value.points.map((p) => [p.title, p.description, p.lat, p.lng, p.happenedOn, p.photoPreview]),
     });
   }
 
   async function handlePublish() {
     const last = lastPublishedRef.current;
-    if (last && last.signature === draftSignature(draftRef.current)) {
+    if (last && last.signature === draftSignature(draft)) {
       setRoute({ name: 'link', link: last.link });
       return;
     }
     try {
-      const { link } = await publish();
-      lastPublishedRef.current = { link, signature: draftSignature(draftRef.current) };
+      const { link, signature } = await publish();
+      lastPublishedRef.current = { link, signature };
       setRoute({ name: 'link', link });
     } catch {
       // ошибка уже показана тостом в конструкторе
@@ -213,10 +186,7 @@ export default function App() {
     if (intro.photoPreview?.startsWith('blob:')) URL.revokeObjectURL(intro.photoPreview);
     clearDraft();
     lastPublishedRef.current = null;
-    setMapTitle('Наши места');
-    setAuthorName(getUserName() ?? '');
-    setIntro(DEFAULT_INTRO);
-    setPoints([]);
+    setDraft({ mapTitle: 'Наши места', authorName: getUserName() ?? '', intro: DEFAULT_INTRO, points: [] });
     setPublishError(null);
     setPublishing(null);
     setRoute({ name: 'builder' });
@@ -230,13 +200,13 @@ export default function App() {
           <Screen key="builder">
             <BuilderScreen
               title={mapTitle}
-              onTitleChange={setMapTitle}
+              onTitleChange={(mapTitle) => setDraft(prev => ({ ...prev, mapTitle }))}
               authorName={authorName}
-              onAuthorNameChange={setAuthorName}
+              onAuthorNameChange={(authorName) => setDraft(prev => ({ ...prev, authorName }))}
               intro={intro}
               onIntroChange={patchIntro}
               points={points}
-              onPointsChange={setPoints}
+              onPointsChange={(points) => setDraft(prev => ({ ...prev, points }))}
               onPreview={() => setRoute({ name: 'preview' })}
               onPublish={() => void handlePublish()}
               onReset={resetAll}

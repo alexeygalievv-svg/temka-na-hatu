@@ -2,6 +2,7 @@ import {
   init,
   miniApp,
   viewport,
+  swipeBehavior,
   hapticFeedback,
   openTelegramLink,
   retrieveLaunchParams,
@@ -36,6 +37,13 @@ export function initTelegram(): void {
     }
   } catch {
     /* не в Telegram */
+  }
+  try {
+    // Вертикальная прокрутка карты не должна сворачивать Mini App.
+    if (swipeBehavior.mount.isAvailable()) swipeBehavior.mount();
+    if (swipeBehavior.disableVertical.isAvailable()) swipeBehavior.disableVertical();
+  } catch {
+    /* Клиент без поддержки управления свайпами. */
   }
   try {
     if (miniApp.ready.isAvailable()) miniApp.ready();

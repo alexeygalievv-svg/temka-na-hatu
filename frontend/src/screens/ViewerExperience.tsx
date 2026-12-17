@@ -2,15 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { IntroSettings, MemoryPoint } from '../types';
 import { haptic } from '../telegram';
-import { MapCanvas, type MapHandle } from '../components/MapCanvas';
+import { MapCanvas, type MapHandle, type MapStatus } from '../components/MapCanvas';
 import { MemoryCard } from '../components/MemoryCard';
 import { Button } from '../components/Button';
 import { IntroOverlay } from '../components/IntroOverlay';
 import { PlaceDate } from '../components/PlaceDate';
-import { TOUR_STAGE_HOLD_MS } from '../lib/tourTiming';
 
 type Stage = 'intro' | 'tour' | 'explore';
-type HintPhase = 'idle' | 'center' | 'dock';
 
 interface ViewerExperienceProps {
   title: string;
@@ -22,8 +20,7 @@ interface ViewerExperienceProps {
   exitLabel?: string;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const WIDE_ZOOM = 10;
+const WIDE_ZOOM = 13;
 const CLOSE_ZOOM = 15;
 
 /**
@@ -38,95 +35,85 @@ export function ViewerExperience({
   exitLabel,
 }: ViewerExperienceProps) {
   const mapRef = useRef<MapHandle>(null);
-  const tourGenRef = useRef(0);
+  const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
   const [stage, setStage] = useState<Stage>('intro');
   const [visibleCount, setVisibleCount] = useState(0);
   const [tourIndex, setTourIndex] = useState(0);
   const [cardOpen, setCardOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [hintPhase, setHintPhase] = useState<HintPhase>('idle');
+  const [hintVisible, setHintVisible] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
 
   useEffect(() => {
-    if (stage !== 'explore') {
-      setHintPhase('idle');
-      return;
-    }
-    const showCenter = window.setTimeout(() => setHintPhase('center'), 400);
-    const showDock = window.setTimeout(() => setHintPhase('dock'), 3200);
-    return () => {
-      window.clearTimeout(showCenter);
-      window.clearTimeout(showDock);
-    };
-  }, [stage]);
+    if (stage !== 'explore' || mapStatus !== 'ready') return;
+    mapRef.current?.fitAll(points);
+    const timer = window.setTimeout(() => setHintVisible(false), 4200);
+    return () => window.clearTimeout(timer);
+  }, [stage, mapStatus, points]);
 
-  async function finishTour() {
-    tourGenRef.current += 1;
+  useEffect(() => {
+    const map = mapRef.current;
+    const point = points[tourIndex];
+    if (stage !== 'tour' || !point || !map || !autoOpen || mapStatus === 'loading') return;
+    let cancelled = false;
+    let moving = true;
+    const travel = async () => {
+      // При недоступной карте истории и фотографии всё равно можно посмотреть.
+      const arrived = mapStatus === 'error' || await map.flyTo(point.lat, point.lng, CLOSE_ZOOM);
+      moving = false;
+      if (cancelled) return;
+      setAutoOpen(false);
+      if (arrived) {
+        setCardOpen(true);
+        haptic('medium');
+      }
+    };
+    void travel();
+    return () => {
+      cancelled = true;
+      if (moving) map.cancelFlight();
+    };
+  }, [stage, tourIndex, points, autoOpen, mapStatus]);
+
+  function openCard() {
+    setAutoOpen(false);
+    setCardOpen(true);
+  }
+
+  function finishTour() {
+    setAutoOpen(false);
     setCardOpen(false);
     setActiveId(null);
     setVisibleCount(points.length);
+    setHintVisible(true);
     setStage('explore');
     haptic('medium');
-    mapRef.current?.cancelFlight();
-    if (points.length > 0) mapRef.current?.fitAll(points, 900);
   }
 
-  async function skipTour() {
-    haptic('soft');
-    await mapRef.current?.waitUntilReady();
-    await finishTour();
-  }
-
-  async function showStop(index: number) {
-    const point = points[index];
-    if (!point) {
-      await finishTour();
-      return;
-    }
-    const gen = ++tourGenRef.current;
+  function showStop(index: number) {
+    if (!points[index]) return finishTour();
     setCardOpen(false);
     setActiveId(null);
     setTourIndex(index);
     setVisibleCount((count) => Math.max(count, index + 1));
     setStage('tour');
-
-    await sleep(TOUR_STAGE_HOLD_MS);
-    await mapRef.current?.waitUntilReady();
-    if (gen !== tourGenRef.current) return;
-    if (index === 0) {
-      await sleep(TOUR_STAGE_HOLD_MS);
-      if (gen !== tourGenRef.current) return;
-    }
-    await mapRef.current?.preloadRoute(point.lat, point.lng, CLOSE_ZOOM);
-    if (gen !== tourGenRef.current) return;
-    await mapRef.current?.flyTo(point.lat, point.lng, CLOSE_ZOOM, 1700);
-    if (gen !== tourGenRef.current) return;
-    setCardOpen(true);
-    haptic('medium');
-    const next = points[index + 1];
-    if (next) void mapRef.current?.preloadRoute(next.lat, next.lng, CLOSE_ZOOM);
-  }
-
-  async function startTour() {
-    haptic('medium');
-    await mapRef.current?.waitUntilReady();
-    await showStop(0);
+    setAutoOpen(true);
   }
 
   function goNext() {
     if (tourIndex >= points.length - 1) {
-      void finishTour();
+      finishTour();
       return;
     }
-    void showStop(tourIndex + 1);
+    showStop(tourIndex + 1);
   }
 
   function goBack() {
     if (tourIndex > 0) {
-      void showStop(tourIndex - 1);
+      showStop(tourIndex - 1);
       return;
     }
-    tourGenRef.current += 1;
-    mapRef.current?.cancelFlight();
+    setAutoOpen(false);
     setCardOpen(false);
     setActiveId(null);
     setVisibleCount(0);
@@ -134,7 +121,6 @@ export function ViewerExperience({
     haptic('soft');
   }
 
-  const shownPoints = stage === 'intro' ? [] : points.slice(0, visibleCount);
   const tourPoint = points[tourIndex] ?? null;
   const activePoint =
     stage === 'tour'
@@ -147,14 +133,14 @@ export function ViewerExperience({
 
   const pins = useMemo(
     () =>
-      shownPoints.map((point, i) => ({
+      points.slice(0, visibleCount).map((point, i) => ({
         id: point.id,
         lat: point.lat,
         lng: point.lng,
         label: String(i + 1),
         active: stage === 'tour' ? i === tourIndex : point.id === activeId,
       })),
-    [shownPoints, stage, tourIndex, activeId],
+    [points, visibleCount, stage, tourIndex, activeId],
   );
 
   return (
@@ -164,17 +150,19 @@ export function ViewerExperience({
         initialCenter={points[0] ?? { lat: 55.7512, lng: 37.6184 }}
         initialZoom={WIDE_ZOOM}
         pins={pins}
+        onStatus={setMapStatus}
+        showControls={stage === 'explore'}
         onPinClick={(id) => {
           if (stage === 'tour') {
             if (id === tourPoint?.id) {
               haptic('light');
-              setCardOpen(true);
+              openCard();
             }
             return;
           }
           if (stage !== 'explore') return;
           haptic('light');
-          setHintPhase('dock');
+          setHintVisible(false);
           setActiveId(id);
         }}
       />
@@ -194,10 +182,10 @@ export function ViewerExperience({
               buttonText={intro.buttonText}
               photoPreview={intro.photoPreview}
               pointCount={points.length}
-              onOpen={startTour}
+              onOpen={() => showStop(0)}
             />
             {onExit && (
-              <button type="button" className="viewer__skip" onClick={() => void skipTour()}>
+              <button type="button" className="viewer__skip" onClick={finishTour}>
                 Пропустить
               </button>
             )}
@@ -206,7 +194,7 @@ export function ViewerExperience({
       </AnimatePresence>
 
       {stage === 'tour' && (
-        <button type="button" className="viewer__skip" onClick={() => void skipTour()}>
+        <button type="button" className="viewer__skip" onClick={finishTour}>
           Пропустить
         </button>
       )}
@@ -222,12 +210,12 @@ export function ViewerExperience({
             transition={{ type: 'spring', stiffness: 300, damping: 28 }}
             onClick={() => {
               haptic('light');
-              setCardOpen(true);
+              openCard();
             }}
             role="button"
             tabIndex={0}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') setCardOpen(true);
+              if (event.key === 'Enter' || event.key === ' ') openCard();
             }}
           >
             <span className="viewer__caption-num">{tourIndex + 1}</span>
@@ -274,32 +262,7 @@ export function ViewerExperience({
       </AnimatePresence>
 
       <AnimatePresence>
-        {stage === 'explore' && hintPhase === 'center' && !activeId && (
-          <motion.div
-            className="viewer__nudge"
-            initial={{ opacity: 0, scale: 0.86, y: 18 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: -10 }}
-            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <span className="viewer__nudge-icon" aria-hidden="true">
-              <span className="viewer__nudge-pin">
-                <svg className="map-pin__heart-svg" viewBox="0 0 40 42" xmlns="http://www.w3.org/2000/svg">
-                  <path
-                    className="map-pin__heart-shape"
-                    d="M20 37 C20 37 5 25.5 5 15.5 C5 9.5 9.5 5 15.5 5 C18.5 5 20.5 7 20 9.5 C19.5 7 21.5 5 24.5 5 C30.5 5 35 9.5 35 15.5 C35 25.5 20 37 20 37 Z"
-                  />
-                </svg>
-                <span className="map-pin__shadow" />
-              </span>
-            </span>
-            <p>Нажимайте на точки, чтобы открыть воспоминания</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {stage === 'explore' && hintPhase === 'dock' && !activeId && (
+        {stage === 'explore' && mapStatus === 'ready' && hintVisible && !activeId && (
           <motion.div
             className="viewer__explore-hint"
             initial={{ opacity: 0, y: 16 }}
@@ -307,7 +270,7 @@ export function ViewerExperience({
             exit={{ opacity: 0, y: 16 }}
             transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
           >
-            Нажимайте на точки, чтобы открыть воспоминания
+            Нажмите на сердце, чтобы открыть историю
           </motion.div>
         )}
       </AnimatePresence>

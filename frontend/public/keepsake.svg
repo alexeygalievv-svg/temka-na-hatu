@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 218" fill="none">
+  <defs>
+    <clipPath id="paper">
+      <path d="M56 49 136 26 218 51 292 30 314 165 228 191 135 168 39 190Z"/>
+    </clipPath>
+    <pattern id="grid" width="50" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(-23)">
+      <rect width="50" height="40" fill="#efe2c7"/>
+      <path d="M0 0H50V40H0ZM21 0V40M21 25H50" stroke="#fff9ec" stroke-width="4"/>
+    </pattern>
+    <linearGradient id="fold"><stop stop-color="#885e33" stop-opacity=".16"/><stop offset="1" stop-color="#885e33" stop-opacity=".02"/></linearGradient>
+    <linearGradient id="red" x2="0.3" y2="1"><stop stop-color="#ef7045"/><stop offset="1" stop-color="#b33728"/></linearGradient>
+  </defs>
+  <g transform="rotate(-5 180 110)">
+    <path d="M51 47 136 22 220 46 297 25 321 172 228 202 135 178 31 200Z" fill="#976536" opacity=".14"/>
+    <path d="M51 44 136 19 220 43 297 22 321 169 228 198 135 175 31 197Z" fill="#fffdf7" stroke="#dbc8a7"/>
+    <g clip-path="url(#paper)">
+      <rect x="30" y="12" width="295" height="188" fill="url(#grid)"/>
+      <path d="M19 97 82 73 97 103 64 122 42 150ZM120 6 177 26 171 72 145 79 116 50ZM184 145 226 118 264 163 212 198Z" fill="#b9c99b"/>
+      <path d="M20 171C78 178 81 121 132 122S187 157 226 106 258 72 315 76" stroke="#fffaf0" stroke-width="24"/>
+      <path d="M20 171C78 178 81 121 132 122S187 157 226 106 258 72 315 76" stroke="#88bec2" stroke-width="18"/>
+      <path d="M82 32 132 198M69 54 266 186M190 23 162 122 136 193M40 107 198 66 225 31" stroke="#fffaf0" stroke-width="7"/>
+      <path d="M82 32 132 198M69 54 266 186" stroke="#eec88c" stroke-width="3"/>
+      <path d="M136 22 135 175 228 198 218 43Z" fill="url(#fold)"/>
+      <path d="m218 43 10 155M136 22l-1 153" stroke="#a98455" stroke-opacity=".24"/>
+    </g>
+    <path d="M72 141c1-21 25-32 48-31 42 2 43-31 26-30-19 1-15 33 15 34 31 1 43-27 56-40" stroke="#b53f2a" stroke-dasharray="4 6" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="72" cy="142" r="7" fill="#c94b34" stroke="white" stroke-width="3"/>
+  </g>
+  <g transform="rotate(12 274 154)">
+    <rect x="227" y="105" width="90" height="101" rx="3" fill="#805631" opacity=".18"/>
+    <rect x="225" y="101" width="90" height="101" rx="3" fill="#fffdf8" stroke="#ede2cd"/>
+    <path d="M232 108h76v72h-76z" fill="#ffdbad"/>
+    <circle cx="279" cy="133" r="14" fill="#f6975e"/>
+    <path d="m232 155 17-17 26 19 17-12 16 6v29h-76Z" fill="#a2b394"/>
+    <path d="M232 151q41 24 76-2v31h-76Z" fill="#527e76"/>
+    <path d="M262 180q20-6 7-11-8-4 9-9-10 5-3 7 19 7 3 13Z" fill="#fff3ca"/>
+    <path d="m243 94 44-5 2 19-44 5Z" fill="#eac88c" opacity=".73"/>
+  </g>
+  <ellipse cx="214" cy="73" rx="15" ry="4" fill="#8e5029" opacity=".19"/>
+  <path d="M214 73c-5-7-28-27-28-43a28 28 0 0 1 56 0c0 16-23 36-28 43Z" fill="url(#red)"/>
+  <path d="M214 44c-3-3-14-10-14-17 0-8 9-11 14-4 5-7 14-4 14 4 0 7-11 14-14 17Z" fill="#fff9eb"/>
+  <path d="m38 20 2 9 9 2-9 2-2 9-2-9-9-2 9-2ZM328 66l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z" fill="#dca042"/>
+  <g stroke="#c48b51" stroke-width="1.6" stroke-linecap="round"><path d="M19 100h9m-4.5-4.5v9M312 26l9-10m-4 18 12-4"/></g>
+</svg>

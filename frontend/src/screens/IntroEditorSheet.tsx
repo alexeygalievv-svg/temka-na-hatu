@@ -27,7 +27,7 @@ export function IntroEditorSheet({
   onIntroChange,
   onClose,
 }: IntroEditorSheetProps) {
-  const gallery = useGalleryPicker((file) => {
+  const { inputRef, asking, requestPick, allow, deny, handleChange } = useGalleryPicker((file) => {
     void (async () => {
       const compressed = await compressImage(file);
       onIntroChange({ photoFile: compressed, photoPreview: URL.createObjectURL(compressed) });
@@ -40,7 +40,7 @@ export function IntroEditorSheet({
   }
 
   return (
-    <Sheet tall open={open} onClose={onClose} title="Экран открытия">
+    <Sheet tall open={open} onClose={onClose} title="Обложка карты">
       <div className="intro-editor__preview">
         <IntroOverlay
           compact
@@ -82,19 +82,19 @@ export function IntroEditorSheet({
         <div className="editor__field">
           <span>Фото-карточка</span>
           <input
-            ref={gallery.inputRef}
+            ref={inputRef}
             type="file"
             accept="image/*"
             hidden
             onChange={(e) => {
-              gallery.handleChange(e.target.files);
+              handleChange(e.target.files);
               e.target.value = '';
             }}
           />
           <button
             type="button"
             className={`editor__photo ${intro.photoPreview ? 'editor__photo--filled' : ''}`}
-            onClick={gallery.requestPick}
+            onClick={requestPick}
           >
             {intro.photoPreview ? (
               <>
@@ -143,7 +143,7 @@ export function IntroEditorSheet({
           />
         </label>
       </div>
-      {gallery.asking && <GalleryAsk onAllow={gallery.allow} onDeny={gallery.deny} />}
+      {asking && <GalleryAsk onAllow={allow} onDeny={deny} />}
     </Sheet>
   );
 }

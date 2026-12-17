@@ -1,6 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { loadYmaps } from '../lib/ymaps';
-import { TOUR_STAGE_HOLD_MS } from '../lib/tourTiming';
+import { Icon } from './Icon';
+
+type Coordinates = { lat: number; lng: number };
+export type MapStatus = 'loading' | 'ready' | 'error';
 
 export interface MapPin {
   id: string;
@@ -11,10 +14,8 @@ export interface MapPin {
 }
 
 export interface MapHandle {
-  waitUntilReady: () => Promise<void>;
-  /** Прогревает тайлы по маршруту камеры, пока карта ещё стоит. */
-  preloadRoute: (lat: number, lng: number, zoom?: number) => Promise<void>;
-  flyTo: (lat: number, lng: number, zoom?: number, duration?: number) => Promise<void>;
+  getCenter: () => Coordinates | null;
+  flyTo: (lat: number, lng: number, zoom?: number, duration?: number) => Promise<boolean>;
   /** Прерывает текущий перелёт камеры, чтобы можно было сразу перейти к обзору. */
   cancelFlight: () => void;
   fitAll: (points: Array<{ lat: number; lng: number }>, duration?: number) => void;
@@ -24,6 +25,8 @@ interface MapCanvasProps {
   initialCenter: { lat: number; lng: number };
   initialZoom: number;
   pins: MapPin[];
+  showControls: boolean;
+  onStatus: (status: MapStatus) => void;
   onMapClick?: (coords: { lat: number; lng: number }) => void;
   onPinClick?: (id: string) => void;
   ref?: Ref<MapHandle>;
@@ -38,15 +41,6 @@ const PIN_COVER_TOL = 3;
 type PinItem = { pin: MapPin; px: number; py: number };
 type PinAabb = { left: number; right: number; top: number; bottom: number };
 type PinFan = { angle: number; x: number; y: number; z: number; clickId: string; interactive: boolean };
-
-function prefersTouchMap(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.matchMedia('(pointer: coarse)').matches ||
-    window.matchMedia('(hover: none)').matches ||
-    'ontouchstart' in window
-  );
-}
 
 function pinAabb(px: number, py: number): PinAabb {
   return {
@@ -161,10 +155,9 @@ function computePinFans(
 
     for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
-        if (
-          pinFullyCovers(items[i], 0, items[j]) ||
-          pinFullyCovers(items[j], 0, items[i])
-        ) {
+        // У двух одинаковых значков без поворота достаточно сравнить центры.
+        if (Math.abs(items[i].px - items[j].px) <= PIN_COVER_TOL &&
+            Math.abs(items[i].py - items[j].py) <= PIN_COVER_TOL) {
           unite(i, j);
         }
       }
@@ -198,7 +191,7 @@ function computePinFans(
       const fanned = cluster.length > 1;
       const origin = fanned ? clusterCentroid(cluster) : cluster[0];
       const angles = fanned ? fanAngles(cluster.length) : [0];
-      const topPin = cluster[cluster.length - 1]?.pin;
+      const topPin = (cluster.find(({ pin }) => pin.active) ?? cluster[cluster.length - 1]).pin;
       cluster.forEach((item, index) => {
         const isTop = !fanned || item.pin.id === topPin?.id;
         offsets.set(item.pin.id, {
@@ -219,96 +212,8 @@ function computePinFans(
   return offsets;
 }
 
-const TILE_SIZE = 256;
-const PRELOAD_TIMEOUT_MS = 4000;
-const PRELOAD_MAX_TILES = 96;
-const FIRST_TILES_TIMEOUT_MS = 5000;
-
-const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-
-/** Пауза между этапами перелёта: всегда одна и та же, тайлы грузятся параллельно. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function holdFlightStage(map: any, stillFlying: () => boolean): Promise<boolean> {
-  void waitForVisibleTiles(map, TOUR_STAGE_HOLD_MS);
-  await sleep(TOUR_STAGE_HOLD_MS);
-  return stillFlying();
-}
-
-type TileLogEntry = {
-  t: number;
-  kind: string;
-  [key: string]: unknown;
-};
-
-type TileFlight = {
-  id: number;
-  mapTileload: number;
-  mapTileerror: number;
-  layerTileload: number;
-  layerTileerror: number;
-  tileloadchange: number;
-  readyMin: number;
-  readyMax: number;
-  totalMax: number;
-  incompleteTicks: number;
-  sizeChanges: number;
-};
-
-function tileWindow() {
-  const w = window as Window & {
-    __mapTileLog?: TileLogEntry[];
-    __mapTileSummary?: Record<string, number>;
-    __mapTileFlight?: TileFlight | null;
-  };
-  if (!w.__mapTileLog) w.__mapTileLog = [];
-  if (!w.__mapTileSummary) {
-    w.__mapTileSummary = {
-      mapTileload: 0,
-      mapTileerror: 0,
-      layerTileload: 0,
-      layerTileerror: 0,
-      layerTileloadchange: 0,
-      sizechange: 0,
-    };
-  }
-  return w;
-}
-
-function logTile(kind: string, extra: Record<string, unknown> = {}) {
-  const w = tileWindow();
-  const flight = w.__mapTileFlight;
-  const entry: TileLogEntry = {
-    t: Math.round(performance.now()),
-    kind,
-    flight: flight?.id ?? null,
-    ...extra,
-  };
-  w.__mapTileLog!.push(entry);
-  if (w.__mapTileLog!.length > 500) w.__mapTileLog!.splice(0, 120);
-  if (flight || kind.startsWith('FLY_') || kind.startsWith('diag.')) {
-    console.log('[ymaps-tiles]', kind, extra);
-  }
-}
-
-function bump(key: keyof NonNullable<ReturnType<typeof tileWindow>['__mapTileSummary']>) {
-  const summary = tileWindow().__mapTileSummary;
-  if (summary) summary[key] = (summary[key] ?? 0) + 1;
-}
-
-/** Ждём не меньше duration: промис Яндекса часто резолвится сразу. */
-function waitForAnimation(animation: unknown, minMs: number): Promise<void> {
-  const minWait = minMs > 0 ? sleep(minMs) : Promise.resolve();
-  const anim =
-    animation &&
-    typeof animation === 'object' &&
-    'then' in animation &&
-    typeof (animation as { then?: unknown }).then === 'function'
-      ? Promise.resolve(animation as PromiseLike<unknown>).then(
-          () => undefined,
-          () => undefined,
-        )
-      : Promise.resolve();
-  return Promise.all([minWait, anim]).then(() => undefined);
+function motionDuration(ms: number) {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms;
 }
 
 /** Расстояние между точками в глобальных пикселях на текущем зуме. */
@@ -324,294 +229,34 @@ function pixelDistance(map: any, from: [number, number], to: [number, number], z
   }
 }
 
-/** Как у panTo: ближе двух экранов — обычный переезд без отъезда. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function isNearbyFlight(map: any, from: [number, number], to: [number, number], zoom: number): boolean {
-  const size = map.container?.getSize?.() as [number, number] | undefined;
-  if (!size) return false;
-  return pixelDistance(map, from, to, zoom) < 2 * Math.max(size[0], size[1]);
-}
-
-/** Широкий зум, на котором камера едет к следующей точке. */
-function overviewForFlight(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ymaps: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  map: any,
-  from: [number, number],
-  to: [number, number],
-  fromZoom: number,
-  targetZoom: number,
-): { center: [number, number]; zoom: number } {
-  const size = map.container.getSize() as [number, number];
-  try {
-    const bounds = ymaps.util.bounds.fromPoints([from, to]);
-    const projection = map.options.get('projection') ?? ymaps.projection?.wgs84Mercator;
-    // 3-й аргумент — проекция, не options. Иначе getCenterAndZoom падает.
-    const fitted = ymaps.util.bounds.getCenterAndZoom(bounds, size, projection, {
-      zoomMargin: 64,
-    }) as { center: [number, number]; zoom: number };
-    const zoom = Math.max(
-      2,
-      Math.min(Math.floor(fitted.zoom), Math.min(Math.round(fromZoom), targetZoom) - 2),
-    );
-    return { center: fitted.center, zoom };
-  } catch {
-    return {
-      center: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2],
-      zoom: 2,
-    };
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function attachTileDiagnostics(map: any, container: HTMLElement | null): () => void {
-  const onMapTileload = () => {
-    bump('mapTileload');
-    const flight = tileWindow().__mapTileFlight;
-    if (flight) flight.mapTileload += 1;
-    logTile('map.tileload', { zoom: map.getZoom?.() });
-  };
-  const onMapTileerror = () => {
-    bump('mapTileerror');
-    const flight = tileWindow().__mapTileFlight;
-    if (flight) flight.mapTileerror += 1;
-    logTile('map.tileerror', { zoom: map.getZoom?.() });
-  };
-  const onSizeChange = (event: { get: (key: string) => unknown }) => {
-    bump('sizechange');
-    const flight = tileWindow().__mapTileFlight;
-    if (flight) flight.sizeChanges += 1;
-    logTile('map.sizechange', {
-      oldSize: event.get('oldSize'),
-      newSize: event.get('newSize'),
-      flying: Boolean(flight),
-    });
-  };
-
-  try {
-    map.events.add('tileload', onMapTileload);
-    map.events.add('tileerror', onMapTileerror);
-  } catch {
-    logTile('map.tile-events-missing', { note: 'Map не бросает tileload/tileerror' });
-  }
-  map.events.add('sizechange', onSizeChange);
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const boundLayers = new Set<any>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const bindLayer = (layer: any) => {
-    if (!layer || boundLayers.has(layer)) return;
-    boundLayers.add(layer);
-    try {
-      layer.events?.add('tileload', () => {
-        bump('layerTileload');
-        const flight = tileWindow().__mapTileFlight;
-        if (flight) flight.layerTileload += 1;
-        logTile('layer.tileload', { zoom: map.getZoom?.() });
-      });
-      layer.events?.add('tileerror', () => {
-        bump('layerTileerror');
-        const flight = tileWindow().__mapTileFlight;
-        if (flight) flight.layerTileerror += 1;
-        logTile('layer.tileerror', { zoom: map.getZoom?.() });
-      });
-      layer.events?.add('tileloadchange', (event: { get: (key: string) => unknown }) => {
-        const ready = Number(event.get('readyTileNumber') ?? 0);
-        const total = Number(event.get('totalTileNumber') ?? 0);
-        bump('layerTileloadchange');
-        const flight = tileWindow().__mapTileFlight;
-        if (flight) {
-          flight.tileloadchange += 1;
-          flight.readyMin = Math.min(flight.readyMin, ready);
-          flight.readyMax = Math.max(flight.readyMax, ready);
-          flight.totalMax = Math.max(flight.totalMax, total);
-          if (total > 0 && ready < total) flight.incompleteTicks += 1;
-        }
-        if (ready === 0 || ready === total || (flight && flight.tileloadchange % 8 === 0)) {
-          logTile('layer.tileloadchange', { ready, total, zoom: map.getZoom?.() });
-        }
-      });
-    } catch {
-      /* слой без событий */
-    }
-  };
-
-  try {
-    map.layers?.each?.(bindLayer);
-    const first = findTileLayer(map.layers);
-    if (first) bindLayer(first);
-    map.layers?.events?.add?.('add', (event: { get: (key: string) => unknown }) => {
-      bindLayer(event.get('layer') ?? event.get('child') ?? event.get('object'));
-    });
-  } catch {
-    /* manager без each */
-  }
-
-  const ro =
-    container && typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver((entries) => {
-          const box = entries[0]?.contentRect;
-          logTile('dom.resize', {
-            width: Math.round(box?.width ?? 0),
-            height: Math.round(box?.height ?? 0),
-            flying: Boolean(tileWindow().__mapTileFlight),
-          });
-        })
-      : null;
-  if (ro && container) ro.observe(container);
-
-  logTile('diag.attached', {
-    mapEvents: ['tileload', 'tileerror', 'sizechange'],
-    layerEvents: ['tileload', 'tileerror', 'tileloadchange'],
-    note: 'официальный API 2.1: tileloadchange на Layer, не на Map',
-  });
-
-  return () => {
-    try {
-      map.events.remove('tileload', onMapTileload);
-      map.events.remove('tileerror', onMapTileerror);
-      map.events.remove('sizechange', onSizeChange);
-    } catch {
-      /* destroy */
-    }
-    ro?.disconnect();
-  };
-}
-
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function findTileLayer(root: any): any {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let found: any = null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const visit = (node: any) => {
-    if (found || !node) return;
-    const getUrl = node.getTileUrl ?? node.getTileUrl;
-    if (typeof getUrl === 'function') {
-      found = node;
-      return;
-    }
-    if (typeof node.each === 'function') node.each(visit);
-  };
-  visit(root);
-  if (!found && root && typeof root.get === 'function') visit(root.get(0));
+// У стандартной карты слой может находиться внутри группы слоёв.
+function baseLayer(node: any): any {
+  if (!node) return null;
+  if (node.getTileStatus) return node;
+  let found = null;
+  node.each?.((child: unknown) => { found ??= baseLayer(child); });
   return found;
 }
 
-function tileUrlOf(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  layer: any,
-  x: number,
-  y: number,
-  z: number,
-): string | null {
-  try {
-    const getUrl = layer.getTileUrl ?? layer.getTileUrl;
-    const url = getUrl?.call(layer, [x, y], z);
-    return typeof url === 'string' && url.length > 0 ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-function loadImage(url: string): Promise<void> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve();
-    img.onerror = () => resolve();
-    img.src = url;
-  });
-}
-
-function collectViewportTiles(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  projection: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  layer: any,
-  lat: number,
-  lng: number,
-  zoom: number,
-  width: number,
-  height: number,
-  urls: Set<string>,
-  limit: number,
-): void {
-  const z = Math.round(zoom);
-  if (z < 1 || z > 19 || urls.size >= limit) return;
-  let px: number;
-  let py: number;
-  try {
-    [px, py] = projection.toGlobalPixels([lat, lng], z) as [number, number];
-  } catch {
-    return;
-  }
-  const x1 = Math.floor((px - width / 2) / TILE_SIZE) - 1;
-  const x2 = Math.floor((px + width / 2) / TILE_SIZE) + 1;
-  const y1 = Math.floor((py - height / 2) / TILE_SIZE) - 1;
-  const y2 = Math.floor((py + height / 2) / TILE_SIZE) + 1;
-  for (let x = x1; x <= x2; x++) {
-    for (let y = y1; y <= y2; y++) {
-      if (urls.size >= limit) return;
-      const url = tileUrlOf(layer, x, y, z);
-      if (url) urls.add(url);
-    }
-  }
-}
-
-/** Ждём, пока видимые тайлы реально отрисуются, а не только придут по HTTP. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function waitForVisibleTiles(map: any, timeoutMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    let done = false;
-    let stable = 0;
-    let missingStatus = 0;
-    let timer: number | null = null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let layer: any = null;
-
-    const finish = () => {
-      if (done) return;
-      done = true;
-      if (timer !== null) window.clearInterval(timer);
-      layer?.events?.remove?.('tileloadchange', check);
+function waitForTiles(map: any, signal: AbortSignal) {
+  const layer = baseLayer(map.layers);
+  if (!layer || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timeout = window.setTimeout(finish, 1200);
+    const frame = requestAnimationFrame(check);
+    function finish() {
+      window.clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+      layer.events.remove('tileloadchange', check);
+      signal.removeEventListener('abort', finish);
       resolve();
-    };
-
-    const check = () => {
-      const next = findTileLayer(map?.layers);
-      if (!next || typeof next.getTileStatus !== 'function') {
-        missingStatus += 1;
-        if (missingStatus >= 4) finish();
-        return;
-      }
-      missingStatus = 0;
-      if (next !== layer) {
-        layer?.events?.remove?.('tileloadchange', check);
-        layer = next;
-        layer.events?.add?.('tileloadchange', check);
-      }
-      try {
-        const status = layer.getTileStatus() as {
-          readyTileNumber?: number;
-          totalTileNumber?: number;
-        };
-        const ready = Number(status?.readyTileNumber ?? 0);
-        const total = Number(status?.totalTileNumber ?? 0);
-        if (total > 0 && ready >= total) {
-          stable += 1;
-          if (stable >= 2) finish();
-        } else {
-          stable = 0;
-        }
-      } catch {
-        /* слой перестраивается */
-      }
-    };
-
-    timer = window.setInterval(check, 120);
-    window.setTimeout(finish, timeoutMs);
-    window.setTimeout(check, 40);
+    }
+    function check() {
+      const { readyTileNumber, totalTileNumber } = layer.getTileStatus();
+      if (totalTileNumber && readyTileNumber >= totalTileNumber) finish();
+    }
+    signal.addEventListener('abort', finish, { once: true });
+    layer.events.add('tileloadchange', check);
   });
 }
 
@@ -635,6 +280,8 @@ export function MapCanvas({
   initialCenter,
   initialZoom,
   pins,
+  showControls,
+  onStatus,
   onMapClick,
   onPinClick,
   ref,
@@ -652,32 +299,38 @@ export function MapCanvas({
   const pinStateRef = useRef<Map<string, string>>(new Map());
   /** Клик по любому сердечку веера → id верхней (видимая цифра). */
   const pinClickAliasRef = useRef<Map<string, string>>(new Map());
-  /** URL тайлов, которые уже скачали — не гоняем сеть повторно. */
-  const preloadedTilesRef = useRef<Set<string>>(new Set());
-  const readyWaitersRef = useRef<Set<() => void>>(new Set());
-  const flightGenRef = useRef(0);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const flight = useRef<AbortController | null>(null);
+  const transitionRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<MapStatus>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const ready = status === 'ready';
+  const initialView = useRef({ initialCenter, initialZoom });
+  useEffect(() => onStatus(status), [onStatus, status]);
 
   const mapClickRef = useRef(onMapClick);
-  mapClickRef.current = onMapClick;
   const pinClickRef = useRef(onPinClick);
-  pinClickRef.current = onPinClick;
+  useEffect(() => {
+    mapClickRef.current = onMapClick;
+    pinClickRef.current = onPinClick;
+  }, [onMapClick, onPinClick]);
   const lastPinClickAtRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let map: any = null;
-    let detachDiag: (() => void) | null = null;
+    const container = containerRef.current;
+    if (!container) return;
 
+    const placemarks = placemarksRef.current;
+    const pinState = pinStateRef.current;
     loadYmaps()
       .then((ymaps) => {
         if (cancelled || !containerRef.current) return;
         ymapsRef.current = ymaps;
         pinLayoutRef.current = pinLayoutClass(ymaps);
 
-        const touchMap = prefersTouchMap();
+        const { initialCenter, initialZoom } = initialView.current;
 
         map = new ymaps.Map(
           containerRef.current,
@@ -685,47 +338,28 @@ export function MapCanvas({
             center: [initialCenter.lat, initialCenter.lng],
             zoom: initialZoom,
             controls: [],
-            behaviors: touchMap ? ['drag', 'multiTouch'] : ['drag', 'scrollZoom'],
+            behaviors: ['drag', 'multiTouch', 'scrollZoom'],
           },
           {
             suppressMapOpenBlock: true,
-            maxAnimationZoomDifference: 23,
             // На телефоне дробный зум при щипке — иначе зум «ступеньками».
             avoidFractionalZoom: false,
             yandexMapDisablePoiInteractivity: true,
           },
         );
 
-        map.behaviors.disable('dblClickZoom');
-        try {
-          map.behaviors.get('drag')?.options.set({ inertia: true });
-        } catch {
-          /* штатная инерция и так включена */
-        }
-        if (touchMap) {
-          try {
-            map.behaviors.get('multiTouch')?.options.set({ tremor: 8 });
-          } catch {
-            /* pinch останется со стандартной чувствительностью */
-          }
-          map.behaviors.disable('scrollZoom');
-        } else {
-          try {
-            map.behaviors.get('scrollZoom')?.options.set({
-              speed: 1.6,
-              maximumDelta: 2,
-            });
-          } catch {
-            /* колёсико останется со скоростью по умолчанию */
-          }
-        }
-
+        // Жесты, инерция и дробный масштаб остаются под управлением API.
+        // Двойное нажатие в редакторе зарезервировано для новой точки.
         const DOUBLE_TAP_MS = 320;
         const DOUBLE_TAP_PX = 28;
         let lastTap = { time: 0, x: 0, y: 0 };
 
+        let lastAdded = 0;
         const emitCoords = (coords: number[]) => {
+          const now = Date.now();
+          if (now - lastAdded < 400 || now - lastPinClickAtRef.current < 500) return;
           if (coords && mapClickRef.current) {
+            lastAdded = now;
             mapClickRef.current({ lat: coords[0], lng: coords[1] });
           }
         };
@@ -763,57 +397,42 @@ export function MapCanvas({
         );
 
         mapRef.current = map;
-        if (import.meta.env.DEV) {
-          detachDiag = attachTileDiagnostics(map, containerRef.current);
-        }
-        // Родительский Screen входит через transform/scale. После окончания
-        // перехода Яндексу нужно повторно измерить настоящий viewport.
-        window.requestAnimationFrame(() => map?.container.fitToViewport());
-        window.setTimeout(() => map?.container.fitToViewport(), 550);
-        readyWaitersRef.current.forEach((resolve) => resolve());
-        readyWaitersRef.current.clear();
-        setReady(true);
+        setStatus('ready');
       })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message);
+      .catch(() => {
+        if (!cancelled) setStatus('error');
       });
 
-    // Перемеряем карту, когда меняется размер её контейнера (клавиатура, поворот,
-    // разворот мини-приложения). Событие окна приходит раньше, чем меняется вёрстка,
-    // и карта оставалась отрисованной на пол-экрана.
-    let resizeFrame = 0;
-    let resizeTimer = 0;
-    const handleResize = () => {
-      window.cancelAnimationFrame(resizeFrame);
-      window.clearTimeout(resizeTimer);
-      resizeFrame = window.requestAnimationFrame(() => mapRef.current?.container.fitToViewport());
-      resizeTimer = window.setTimeout(() => mapRef.current?.container.fitToViewport(), 350);
+    // Изменение размера окна и ResizeObserver часто приходят одновременно.
+    // Единственный замер за кадр и только при реальном изменении контейнера.
+    let frame = 0;
+    const scheduleResize = () => {
+      if (!map || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const [width, height] = map.container.getSize();
+        if (width !== container.clientWidth || height !== container.clientHeight) {
+          map.container.fitToViewport();
+        }
+      });
     };
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' && containerRef.current
-        ? new ResizeObserver(handleResize)
-        : null;
-    if (resizeObserver && containerRef.current) resizeObserver.observe(containerRef.current);
-    window.addEventListener('resize', handleResize);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
+    if (observer) observer.observe(container);
+    else window.addEventListener('resize', scheduleResize);
 
     return () => {
       cancelled = true;
-      window.removeEventListener('resize', handleResize);
-      resizeObserver?.disconnect();
-      window.cancelAnimationFrame(resizeFrame);
-      window.clearTimeout(resizeTimer);
-      detachDiag?.();
-      readyWaitersRef.current.forEach((resolve) => resolve());
-      readyWaitersRef.current.clear();
-      placemarksRef.current.clear();
-      pinStateRef.current.clear();
-      if (map) map.destroy();
-      if (containerRef.current) containerRef.current.replaceChildren();
+      cancelFlight();
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleResize);
+      cancelAnimationFrame(frame);
+      placemarks.clear();
+      pinState.clear();
+      map?.destroy();
+      container.replaceChildren();
       mapRef.current = null;
-      setReady(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -891,324 +510,185 @@ export function MapCanvas({
     };
 
     applyPins();
-
-    let settleTimer: number | null = null;
+    let drawnZoom = map.getZoom();
+    let settleTimer = 0;
+    const cancelSettle = () => window.clearTimeout(settleTimer);
     const settleFan = () => {
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      cancelSettle();
+      // Сдвиг карты не меняет расстояния между метками.
+      if (map.getZoom() === drawnZoom || pins.length < 2) return;
       settleTimer = window.setTimeout(() => {
-        settleTimer = null;
+        drawnZoom = map.getZoom();
         applyPins();
-      }, 420);
-    };
-    const onActionBegin = () => {
-      if (settleTimer !== null) {
-        window.clearTimeout(settleTimer);
-        settleTimer = null;
-      }
+      }, 120);
     };
 
-    // Не трогаем веер, пока палец/колёсико двигают карту — иначе анимация и углы дёргаются.
-    map.events.add('actionbegin', onActionBegin);
+    map.events.add('actionbegin', cancelSettle);
     map.events.add('actionend', settleFan);
-
     return () => {
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
-      map.events.remove('actionbegin', onActionBegin);
+      cancelSettle();
+      map.events.remove('actionbegin', cancelSettle);
       map.events.remove('actionend', settleFan);
     };
   }, [pins, ready]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      async waitUntilReady() {
-        if (!mapRef.current) {
-          await new Promise<void>((resolve) => readyWaitersRef.current.add(resolve));
-        }
-        const map = mapRef.current;
-        if (!map) return;
-        map.container?.fitToViewport?.();
-        await waitForVisibleTiles(map, FIRST_TILES_TIMEOUT_MS);
-      },
-      async preloadRoute(lat: number, lng: number, zoom = 15) {
-        const map = mapRef.current;
-        if (!map) return;
-        try {
-          const projection = map.options.get('projection');
-          const layer = findTileLayer(map.layers);
-          if (!projection || !layer) return;
+  function cancelFlight() {
+    flight.current?.abort();
+    flight.current = null;
+    transitionRef.current?.classList.remove('is-travelling');
+    mapRef.current?.action.stop();
+  }
 
-          const [fromLat, fromLng] = map.getCenter() as [number, number];
-          const fromZoom = Number(map.getZoom?.() ?? zoom);
-          const [width, height] = map.container.getSize() as [number, number];
-          const urls = new Set<string>();
+  // Между городами нет общего набора видимых тайлов. Меняем регион
+  // под короткой анимацией маршрута без скачивания промежуточных масштабов.
+  async function changeRegion(map: any, move: () => PromiseLike<unknown>, signal: AbortSignal) {
+    const cover = transitionRef.current;
+    if (!cover || !cover.animate) {
+      await move();
+      return;
+    }
+    let animation = cover.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 230, fill: 'forwards', easing: 'ease-out',
+    });
+    const cancel = () => animation.cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    cover.classList.add('is-travelling');
+    try {
+      await animation.finished;
+      if (signal.aborted) return;
+      await move();
+      if (signal.aborted) return;
+      await waitForTiles(map, signal);
+      if (signal.aborted) return;
+      animation.cancel();
+      animation = cover.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 330, easing: 'ease-in-out',
+      });
+      await animation.finished;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      animation.cancel();
+      if (flight.current?.signal === signal) cover.classList.remove('is-travelling');
+    }
+  }
 
-          const steps = 5;
-          for (let step = 0; step <= steps; step++) {
-            const t = step / steps;
-            const sampleLat = fromLat + (lat - fromLat) * t;
-            const sampleLng = fromLng + (lng - fromLng) * t;
-            const sampleZoom = fromZoom + (zoom - fromZoom) * t;
-            collectViewportTiles(
-              projection,
-              layer,
-              sampleLat,
-              sampleLng,
-              sampleZoom,
-              width,
-              height,
-              urls,
-              PRELOAD_MAX_TILES,
-            );
-            const low = Math.floor(sampleZoom);
-            const high = Math.ceil(sampleZoom);
-            if (low !== Math.round(sampleZoom)) {
-              collectViewportTiles(
-                projection,
-                layer,
-                sampleLat,
-                sampleLng,
-                low,
-                width,
-                height,
-                urls,
-                PRELOAD_MAX_TILES,
-              );
-            }
-            if (high !== low && high !== Math.round(sampleZoom)) {
-              collectViewportTiles(
-                projection,
-                layer,
-                sampleLat,
-                sampleLng,
-                high,
-                width,
-                height,
-                urls,
-                PRELOAD_MAX_TILES,
-              );
-            }
-          }
+  async function moveCamera(map: any, far: boolean, duration: number,
+    move: (ms: number) => PromiseLike<unknown>) {
+    cancelFlight();
+    const controller = new AbortController();
+    flight.current = controller;
+    const ms = motionDuration(duration);
+    try {
+      if (far && ms) {
+        await changeRegion(map, () => move(0), controller.signal);
+      } else {
+        await move(ms);
+      }
+      return !controller.signal.aborted;
+    } catch {
+      return false;
+    } finally {
+      if (flight.current === controller) flight.current = null;
+    }
+  }
 
-          logTile('PRELOAD_URLS', {
-            count: urls.size,
-            sample: [...urls].slice(0, 2),
-            from: [fromLat, fromLng],
-            to: [lat, lng],
-            fromZoom,
-            zoom,
-            size: [width, height],
+  function fitAll(points: Coordinates[], duration = 650) {
+    const map = mapRef.current;
+    if (!map || !points.length) return;
+    const first = points[0];
+    const currentZoom = map.getZoom();
+    const [width, height] = map.container.getSize();
+    const center = map.getCenter();
+    const far = points.some(p =>
+      pixelDistance(map, center, [p.lat, p.lng], currentZoom) > 3 * Math.max(width, height));
+    const timingFunction = 'ease-in-out';
+    if (points.every(p => p.lat === first.lat && p.lng === first.lng)) {
+      void moveCamera(map, far || Math.abs(currentZoom - 15) > 3, duration, ms =>
+        map.setCenter([first.lat, first.lng], 15, { duration: ms, timingFunction }));
+      return;
+    }
+    const bounds = ymapsRef.current.util.bounds.fromPoints(points.map(p => [p.lat, p.lng]));
+    const margin = Math.min(140, Math.floor(height * 0.3));
+    void moveCamera(map, far, duration, ms => map.setBounds(bounds, {
+      duration: ms, timingFunction, zoomMargin: [margin, 72, margin, 42],
+    }));
+  }
+
+  function zoomBy(step: number) {
+    const map = mapRef.current;
+    if (!map) return;
+    cancelFlight();
+    const zoom = Math.round(map.getZoom()) + step;
+    map.setZoom(Math.max(1, Math.min(19, zoom)), { duration: motionDuration(240) });
+  }
+
+  useImperativeHandle(ref, () => ({
+    getCenter() {
+      const map = mapRef.current;
+      if (!map) return null;
+      const [lat, lng] = map.getCenter();
+      return { lat, lng };
+    },
+    cancelFlight,
+    fitAll,
+    async flyTo(lat, lng, zoom = 15, duration = 1100) {
+      const map = mapRef.current;
+      if (!map) return false;
+      const target: [number, number] = [lat, lng];
+      const currentZoom = map.getZoom();
+      const distance = pixelDistance(map, map.getCenter(), target, currentZoom);
+      const [width, height] = map.container.getSize();
+      const sameZoom = Math.abs(currentZoom - zoom) < 0.01;
+      if (distance < 1 && sameZoom) return true;
+      const far = distance > Math.max(width, height) * 1.5 || Math.abs(currentZoom - zoom) > 3;
+      return moveCamera(map, far, duration, ms => {
+        const timingFunction = 'ease-in-out';
+        if (ms && sameZoom) {
+          return map.panTo(target, {
+            flying: false, safe: false, timingFunction,
+            duration: Math.round(ms * 0.78),
           });
-
-          const cache = preloadedTilesRef.current;
-          const jobs: Promise<void>[] = [];
-          for (const url of urls) {
-            if (cache.has(url)) continue;
-            cache.add(url);
-            jobs.push(
-              loadImage(url).catch(() => {
-                cache.delete(url);
-              }),
-            );
-            if (jobs.length >= PRELOAD_MAX_TILES) break;
-          }
-          if (jobs.length === 0) return;
-
-          await Promise.race([
-            Promise.all(jobs).then(() => undefined),
-            new Promise<void>((resolve) => window.setTimeout(resolve, PRELOAD_TIMEOUT_MS)),
-          ]);
-        } catch {
-          /* предзагрузка не должна ломать сценарий */
         }
-      },
-      cancelFlight() {
-        flightGenRef.current += 1;
-        const map = mapRef.current;
-        try {
-          map?.action?.getCurrent?.()?.stop?.();
-        } catch {
-          /* карта могла уже остановиться */
-        }
-      },
-      async flyTo(lat: number, lng: number, zoom = 15, duration = 1600) {
-        const map = mapRef.current;
-        const ymaps = ymapsRef.current;
-        if (!map) return;
-        const flightGen = ++flightGenRef.current;
-        const stillFlying = () => flightGen === flightGenRef.current;
-
-        const from = (map.getCenter?.() as [number, number] | undefined) ?? [lat, lng];
-        const fromZoom = Number(map.getZoom?.() ?? zoom);
-        const targetZoom = Math.round(zoom);
-        const dest: [number, number] = [lat, lng];
-        const size = map.container?.getSize?.();
-        const nearby = isNearbyFlight(map, from, dest, fromZoom);
-        const sameSpot = pixelDistance(map, from, dest, fromZoom) < 12;
-        const animDuration = Math.max(800, Number(duration) || 1200);
-        const startedAt = performance.now();
-        const w = tileWindow();
-        const flight: TileFlight = {
-          id: (w.__mapTileFlight?.id ?? 0) + 1,
-          mapTileload: 0,
-          mapTileerror: 0,
-          layerTileload: 0,
-          layerTileerror: 0,
-          tileloadchange: 0,
-          readyMin: Number.POSITIVE_INFINITY,
-          readyMax: 0,
-          totalMax: 0,
-          incompleteTicks: 0,
-          sizeChanges: 0,
-        };
-        w.__mapTileFlight = flight;
-        logTile('FLY_START', {
-          lat,
-          lng,
-          zoom: targetZoom,
-          from,
-          fromZoom,
-          nearby,
-          sameSpot,
-          duration: animDuration,
-          size,
-        });
-
-        try {
-          if (sameSpot && Math.abs(fromZoom - targetZoom) <= 0.2) {
-            await waitForVisibleTiles(map, FIRST_TILES_TIMEOUT_MS);
-            return;
-          }
-
-          if (nearby) {
-            const zoomDiff = Math.abs(fromZoom - targetZoom);
-            if (zoomDiff > 0.2) {
-              await waitForAnimation(
-                map.setCenter(dest, targetZoom, {
-                  duration: animDuration,
-                  timingFunction: 'ease-in-out',
-                }),
-                animDuration,
-              );
-            } else {
-              await waitForAnimation(
-                map.panTo(dest, {
-                  duration: animDuration,
-                  timingFunction: 'ease-in-out',
-                  flying: false,
-                  safe: false,
-                }),
-                animDuration,
-              );
-            }
-            if (!stillFlying()) return;
-            if (!(await holdFlightStage(map, stillFlying))) return;
-            return;
-          }
-
-          // Далеко: расширение → пауза → перелёт → пауза → приближение → пауза.
-          const overview = ymaps
-            ? overviewForFlight(ymaps, map, from, dest, fromZoom, targetZoom)
-            : { center: dest, zoom: Math.max(3, targetZoom - 6) };
-          const wideZoom = overview.zoom;
-          const stageMs = Math.max(900, Math.round(animDuration * 0.5));
-
-          if (fromZoom > wideZoom + 0.2) {
-            logTile('FLY_OUT', { center: from, zoom: wideZoom, outMs: stageMs });
-            await waitForAnimation(
-              map.setCenter(from, wideZoom, {
-                duration: stageMs,
-                timingFunction: 'ease-in-out',
-              }),
-              stageMs,
-            );
-            if (!(await holdFlightStage(map, stillFlying))) return;
-            logTile('FLY_OUT_READY', { zoom: map.getZoom?.(), center: map.getCenter?.() });
-          } else {
-            if (!(await holdFlightStage(map, stillFlying))) return;
-          }
-
-          logTile('FLY_PAN', { dest, zoom: wideZoom, panMs: stageMs });
-          await waitForAnimation(
-            map.panTo(dest, {
-              duration: stageMs,
-              timingFunction: 'ease-in-out',
-              flying: false,
-              safe: false,
-            }),
-            stageMs,
-          );
-          if (!(await holdFlightStage(map, stillFlying))) return;
-
-          logTile('FLY_IN', { dest, zoom: targetZoom, inMs: stageMs });
-          await waitForAnimation(
-            map.setCenter(dest, targetZoom, {
-              duration: stageMs,
-              timingFunction: 'ease-in-out',
-            }),
-            stageMs,
-          );
-          if (!(await holdFlightStage(map, stillFlying))) return;
-          void waitForVisibleTiles(map, TOUR_STAGE_HOLD_MS);
-        } finally {
-          logTile('FLY_END', {
-            elapsedMs: Math.round(performance.now() - startedAt),
-            duration: animDuration,
-            nearby,
-            zoom: map.getZoom?.(),
-            center: map.getCenter?.(),
-            size: map.container?.getSize?.(),
-            tileloadchange: flight.tileloadchange,
-            readyMin: Number.isFinite(flight.readyMin) ? flight.readyMin : null,
-            readyMax: flight.readyMax,
-            totalMax: flight.totalMax,
-            incompleteTicks: flight.incompleteTicks,
-          });
-          w.__mapTileFlight = null;
-        }
-      },
-      fitAll(points, duration = 1400) {
-        const map = mapRef.current;
-        const ymaps = ymapsRef.current;
-        if (!map || !ymaps || points.length === 0) return;
-        if (points.length === 1) {
-          map.setCenter([points[0].lat, points[0].lng], 14, {
-            duration,
-            timingFunction: 'ease-in-out',
-          });
-          return;
-        }
-        const bounds = ymaps.util.bounds.fromPoints(points.map((p) => [p.lat, p.lng]));
-        map.setBounds(bounds, {
-          duration,
-          timingFunction: 'ease-in-out',
-          checkZoomRange: true,
-          zoomMargin: 48,
-        });
-      },
-    }),
-    [],
-  );
+        return map.setCenter(target, zoom, { duration: ms, timingFunction });
+      });
+    },
+  }), []);
 
   return (
     <div className="map-canvas">
-      <div ref={containerRef} className="map-canvas__map" />
-      <div className="map-canvas__tint" aria-hidden="true" />
-      {error && (
-        <div className="map-canvas__error">
+      <div ref={containerRef} className="map-canvas__map"
+        onPointerDownCapture={() => { if (flight.current) cancelFlight(); }}
+        onWheelCapture={() => { if (flight.current) cancelFlight(); }}
+      />
+      <div className="map-journey" ref={transitionRef} aria-hidden="true">
+        <svg viewBox="0 0 240 96" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+          <circle cx="18" cy="74" r="6" fill="currentColor" />
+          <path d="M32 73C102 72 133 6 94 13S117 119 207 38" strokeDasharray="3 9" />
+          <path fill="currentColor" d="M219 39s-15-10-15-19a8 8 0 0 1 15-3 8 8 0 0 1 15 3c0 9-15 19-15 19Z" />
+        </svg>
+      </div>
+      {status === 'loading' && <div className="map-canvas__loading" role="status">Загружаем карту…</div>}
+      {status === 'error' && (
+        <div className="map-canvas__error" role="alert">
           <p>Карта не загрузилась</p>
-          <span>{error}</span>
-          <ol className="map-canvas__error-steps">
-            <li>
-              Откройте сайт как <code>http://localhost:5173</code> (не 127.0.0.1)
-            </li>
-            <li>
-              В ключе Яндекса в Referer должно быть только <code>localhost</code>
-            </li>
-            <li>
-              Ключ в <code>frontend/.env</code> → перезапуск <code>npm run dev</code>
-            </li>
-          </ol>
+          <span>Проверьте подключение к интернету и попробуйте ещё раз.</span>
+          <button type="button" className="btn btn--ghost" onClick={() => {
+            setStatus('loading');
+            setAttempt(value => value + 1);
+          }}>Повторить</button>
+        </div>
+      )}
+      {ready && showControls && (
+        <div className="map-tools">
+          <div className="map-tools__zoom">
+            <button type="button" onClick={() => zoomBy(1)} aria-label="Приблизить"><Icon name="plus" /></button>
+            <button type="button" onClick={() => zoomBy(-1)} aria-label="Отдалить"><Icon name="minus" /></button>
+          </div>
+          {pins.length > 0 && (
+            <button type="button" onClick={() => fitAll(pins)} aria-label="Показать все места">
+              <Icon name="fit" />
+            </button>
+          )}
         </div>
       )}
     </div>

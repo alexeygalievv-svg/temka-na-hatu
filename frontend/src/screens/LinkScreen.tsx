@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Button } from '../components/Button';
 import { copyText, haptic, shareLink } from '../telegram';
@@ -14,13 +14,13 @@ export function LinkScreen({ link, title, onBack, onReset }: LinkScreenProps) {
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  function selectLink() {
+  const selectLink = useCallback(() => {
     const input = inputRef.current;
     if (!input) return;
     input.focus();
     input.select();
     input.setSelectionRange(0, link.length);
-  }
+  }, [link]);
 
   async function copy() {
     const ok = await copyText(link, inputRef.current);
@@ -35,8 +35,9 @@ export function LinkScreen({ link, title, onBack, onReset }: LinkScreenProps) {
   }
 
   useEffect(() => {
-    requestAnimationFrame(selectLink);
-  }, [link]);
+    const frame = requestAnimationFrame(selectLink);
+    return () => cancelAnimationFrame(frame);
+  }, [selectLink]);
 
   return (
     <div className="link-screen">

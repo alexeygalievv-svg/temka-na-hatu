@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { resolveIntroMessage } from '../lib/intro';
 import { hasPhotoUrl } from '../lib/media';
@@ -29,16 +29,12 @@ export function IntroOverlay({
   compact = false,
 }: IntroOverlayProps) {
   const meta = resolveIntroMessage(message, pointCount);
-  const [broken, setBroken] = useState(false);
-
-  useEffect(() => {
-    setBroken(false);
-  }, [photoPreview]);
-
-  const showPhoto = hasPhotoUrl(photoPreview) && !broken;
+  const [broken, setBroken] = useState<string | null>(null);
+  const showPhoto = hasPhotoUrl(photoPreview) && broken !== photoPreview;
 
   return (
     <div className={`intro-overlay${compact ? ' intro-overlay--compact' : ''}`}>
+      {!showPhoto && !compact && <img className="keepsake" src="/keepsake.svg" alt="" />}
       <motion.span
         className="viewer__intro-eyebrow"
         initial={{ opacity: 0, y: compact ? 8 : 16 }}
@@ -86,7 +82,7 @@ export function IntroOverlay({
             src={photoPreview ?? ''}
             alt=""
             draggable={false}
-            onError={() => setBroken(true)}
+            onError={() => setBroken(photoPreview ?? null)}
           />
         </motion.figure>
       )}

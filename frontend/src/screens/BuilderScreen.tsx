@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { DraftPoint, IntroSettings, PublishProgress } from '../types';
 import { haptic } from '../telegram';
-import { MapCanvas, type MapHandle } from '../components/MapCanvas';
+import { MapCanvas, type MapHandle, type MapStatus } from '../components/MapCanvas';
+import { Icon } from '../components/Icon';
 import { Button } from '../components/Button';
 import { BuilderOnboarding } from '../components/BuilderOnboarding';
 import { PointEditorSheet } from './PointEditorSheet';
@@ -58,12 +59,15 @@ export function BuilderScreen({
   onDismissError,
 }: BuilderScreenProps) {
   const mapRef = useRef<MapHandle>(null);
+  const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
+  const [placing, setPlacing] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
   const mapFittedRef = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [introOpen, setIntroOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(
-    () => sessionStorage.getItem(ONBOARDING_KEY) !== '1',
+    () => !points.length && sessionStorage.getItem(ONBOARDING_KEY) !== '1',
   );
 
   const selected = points.find((p) => p.id === selectedId) ?? null;
@@ -85,18 +89,14 @@ export function BuilderScreen({
   const selectedIndex = selected ? points.indexOf(selected) : -1;
 
   useEffect(() => {
-    if (points.length === 0 || mapFittedRef.current) return;
+    if (!points.length || mapFittedRef.current || mapStatus !== 'ready') return;
     mapFittedRef.current = true;
-    const timer = window.setTimeout(() => {
-      mapRef.current?.fitAll(
-        points.map((p) => ({ lat: p.lat, lng: p.lng })),
-        0,
-      );
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [points]);
+    mapRef.current?.fitAll(points, 0);
+  }, [points, mapStatus]);
 
   function handleMapClick(coords: { lat: number; lng: number }) {
+    if (selected || listOpen || introOpen || publishing || onboardingOpen) return;
+    setPlacing(false);
     // Точку поставили вручную — автоподгонка карты под черновик больше не нужна,
     // иначе после первой точки карта перескакивала.
     mapFittedRef.current = true;
@@ -153,50 +153,89 @@ export function BuilderScreen({
         initialCenter={points[0] ?? MOSCOW}
         initialZoom={12}
         pins={pins}
-        onMapClick={handleMapClick}
-        onPinClick={(id) => setSelectedId(id)}
+        onStatus={setMapStatus}
+        showControls
+        onMapClick={placing ? undefined : handleMapClick}
+        onPinClick={placing ? undefined : setSelectedId}
       />
 
       <header className="builder__header">
-        <div className="builder__header-top">
+        <span className="builder__brand"><Icon name="pin" size={27} /></span>
+        <div className="builder__heading">
           <span className="builder__eyebrow">Карта воспоминаний</span>
-          {(points.length > 0 || intro.photoFile || intro.photoPreview) && (
-            <button
-              type="button"
-              className="builder__reset"
-              onClick={() => {
-                if (window.confirm('Сбросить карту и начать заново?')) onReset();
-              }}
-            >
-              Сбросить всё
-            </button>
-          )}
+          <input
+            ref={titleRef}
+            className="builder__title"
+            aria-label="Название карты"
+            value={title}
+            onChange={(e) => onTitleChange(e.target.value)}
+            onKeyDown={blurOnEnter}
+            enterKeyHint="done"
+            placeholder="Название карты"
+            maxLength={60}
+          />
         </div>
-        <input
-          className="builder__title"
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          onKeyDown={blurOnEnter}
-          enterKeyHint="done"
-          placeholder="Название карты"
-          maxLength={60}
-        />
+        <button type="button" className="builder__edit" aria-label="Изменить название"
+          onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>
+          <Icon name="pen" size={18} />
+        </button>
+        {(points.length > 0 || intro.photoFile || intro.photoPreview) && (
+          <button type="button" className="builder__reset" aria-label="Сбросить карту" title="Сбросить карту"
+            onClick={() => {
+              if (window.confirm('Сбросить карту и начать заново?')) {
+                setPlacing(false);
+                onReset();
+              }
+            }}>
+            <Icon name="reset" size={19} />
+          </button>
+        )}
       </header>
 
-      <footer className="builder__dock">
-        <Button variant="ghost" onClick={() => setIntroOpen(true)}>
-          Открытие
-        </Button>
-        <Button variant="ghost" onClick={() => setListOpen(true)} disabled={points.length === 0}>
-          Точки
-          {points.length > 0 && <span className="btn__badge">{points.length}</span>}
-        </Button>
-        <Button variant="ghost" onClick={onPreview} disabled={points.length === 0}>
-          Предпросмотр
-        </Button>
-        <Button onClick={onPublish} disabled={points.length === 0 || publishing !== null}>
-          Получить ссылку
-        </Button>
+      {placing && (
+        <div className="builder__target" aria-hidden="true">
+          <Icon name="pin" size={46} />
+        </div>
+      )}
+      {mapStatus === 'ready' && (
+        <div className="builder__add">
+          {placing ? (
+            <span className="builder__instruction">Передвиньте карту под меткой</span>
+          ) : (
+            <Button onClick={() => setPlacing(true)}>
+              <Icon name="plus" size={20} />Добавить место
+            </Button>
+          )}
+        </div>
+      )}
+
+      <footer className={placing ? 'builder__dock builder__dock--placing' : 'builder__dock'}>
+        {placing ? (
+          <>
+            <Button variant="ghost" onClick={() => setPlacing(false)}>Отмена</Button>
+            <Button onClick={() => {
+              const center = mapRef.current?.getCenter();
+              if (center) handleMapClick(center);
+            }}><Icon name="check" size={18} />Выбрать место</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => setIntroOpen(true)}>
+              <Icon name="cover" />Обложка
+            </Button>
+            <Button variant="ghost" onClick={() => setListOpen(true)} disabled={!points.length}>
+              <Icon name="places" />Места
+              {points.length > 0 && <span className="btn__badge">{points.length}</span>}
+            </Button>
+            <Button variant="ghost" onClick={onPreview} disabled={!points.length}>
+              <Icon name="preview" />Просмотр
+            </Button>
+            <Button variant="ghost" aria-label="Получить ссылку" onClick={onPublish}
+              disabled={!points.length || publishing !== null}>
+              <Icon name="link" />Ссылка
+            </Button>
+          </>
+        )}
       </footer>
 
       <IntroEditorSheet

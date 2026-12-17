@@ -1,78 +1,37 @@
 import { motion } from 'framer-motion';
 import { Button } from './Button';
+import { Icon } from './Icon';
 
 interface BuilderOnboardingProps {
   onStart: () => void;
 }
 
 export function BuilderOnboarding({ onStart }: BuilderOnboardingProps) {
-  const steps = [
-    'Дважды коснитесь карты — отметьте место',
-    'Добавьте фото и расскажите историю',
-    'Расставьте точки в нужном порядке',
-    'Отправьте ссылку близкому человеку',
-  ];
-
   return (
     <motion.div
       className="builder-onboarding"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.02 }}
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+      role="dialog"
+      aria-labelledby="welcome-title"
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.26 }}
     >
       <motion.div
         className="builder-onboarding__card"
-        initial={{ opacity: 0, y: 28, scale: 0.96 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ delay: 0.1, type: 'spring', stiffness: 260, damping: 28 }}
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
       >
-        <motion.span
-          className="builder-onboarding__eyebrow"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2, duration: 0.5 }}
-        >
-          Карта воспоминаний
-        </motion.span>
-
-        <motion.h1
-          className="builder-onboarding__title"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3, duration: 0.55 }}
-        >
-          Соберите карту<br />ваших мест
-        </motion.h1>
-
-        <motion.ul
-          className="builder-onboarding__steps"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.45, duration: 0.5 }}
-        >
-          {steps.map((step, i) => (
-            <motion.li
-              key={step}
-              initial={{ opacity: 0, x: -12 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.5 + i * 0.08, duration: 0.45 }}
-            >
-              <span className="builder-onboarding__step-num">{i + 1}</span>
-              {step}
-            </motion.li>
-          ))}
-        </motion.ul>
-
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.85, duration: 0.5 }}
-        >
-          <Button wide onClick={onStart}>
-            Начать
-          </Button>
-        </motion.div>
+        <img className="keepsake" src="/keepsake.svg" alt="" width="360" height="218" />
+        <span className="builder-onboarding__eyebrow">Карта воспоминаний</span>
+        <h1 id="welcome-title" className="builder-onboarding__title">
+          Соберите карту<br /><em>ваших мест</em>
+        </h1>
+        <ul className="builder-onboarding__steps">
+          <li><Icon name="pin" />Дважды коснитесь карты, чтобы отметить место</li>
+          <li><Icon name="cover" />Добавьте фото и историю</li>
+          <li><Icon name="link" />Отправьте ссылку близкому человеку</li>
+        </ul>
+        <Button onClick={onStart}>Начать<Icon name="arrow" size={20} /></Button>
       </motion.div>
     </motion.div>
   );

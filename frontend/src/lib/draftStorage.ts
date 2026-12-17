@@ -186,18 +186,17 @@ function draftWithoutHeavyPhotos(stored: StoredDraft): StoredDraft {
   };
 }
 
-async function persistDraft(draft: {
-  mapTitle: string;
-  authorName: string;
-  intro: IntroSettings;
-  points: DraftPoint[];
-}): Promise<void> {
+type Draft = Omit<StoredDraft, 'points'> & { points: DraftPoint[] };
+
+async function persistDraft(draft: Draft, generation: number): Promise<void> {
   const stored: StoredDraft = {
     mapTitle: draft.mapTitle,
     authorName: draft.authorName,
     intro: await introToStored(draft.intro),
     points: await Promise.all(draft.points.map(pointToStored)),
   };
+  // Старое сжатие фотографий могло закончиться после нового сохранения или сброса.
+  if (generation !== persistGen) return;
   try {
     writeDraft(stored);
     return;
@@ -214,41 +213,29 @@ async function persistDraft(draft: {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let persistGen = 0;
 
-export function saveDraftDebounced(draft: {
-  mapTitle: string;
-  authorName: string;
-  intro: IntroSettings;
-  points: DraftPoint[];
-}): void {
+function cancelPendingSave() {
   if (saveTimer) clearTimeout(saveTimer);
-  const snapshot = draft;
+  saveTimer = null;
+  return ++persistGen;
+}
+
+export function saveDraftDebounced(draft: Draft): void {
+  const generation = cancelPendingSave();
   saveTimer = setTimeout(() => {
+    saveTimer = null;
     const run = () => {
-      const gen = ++persistGen;
-      void persistDraft(snapshot).then(() => {
-        if (gen !== persistGen) return;
-      });
+      if (generation === persistGen) void persistDraft(draft, generation);
     };
-    // Пишем черновик, когда браузер свободен, — ввод и анимации не ждут localStorage.
-    const idle = (window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    }).requestIdleCallback;
-    if (idle) idle(run, { timeout: 1500 });
+    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 1500 });
     else run();
   }, 700);
 }
 
-export async function saveDraftNow(draft: {
-  mapTitle: string;
-  authorName: string;
-  intro: IntroSettings;
-  points: DraftPoint[];
-}): Promise<void> {
-  if (saveTimer) clearTimeout(saveTimer);
-  persistGen += 1;
-  await persistDraft(draft);
+export async function saveDraftNow(draft: Draft): Promise<void> {
+  await persistDraft(draft, cancelPendingSave());
 }
 
 export function clearDraft(): void {
+  cancelPendingSave();
   localStorage.removeItem(STORAGE_KEY);
 }

@@ -16,7 +16,7 @@ interface PointEditorSheetProps {
 }
 
 export function PointEditorSheet({ point, index, onChange, onDelete, onClose }: PointEditorSheetProps) {
-  const gallery = useGalleryPicker((file) => {
+  const { inputRef, asking, requestPick, allow, deny, handleChange } = useGalleryPicker((file) => {
     if (!point) return;
     void (async () => {
       const compressed = await compressImage(file);
@@ -30,12 +30,12 @@ export function PointEditorSheet({ point, index, onChange, onDelete, onClose }: 
       {point && (
         <div className="editor">
           <input
-            ref={gallery.inputRef}
+            ref={inputRef}
             type="file"
             accept="image/*"
             hidden
             onChange={(e) => {
-              gallery.handleChange(e.target.files);
+              handleChange(e.target.files);
               e.target.value = '';
             }}
           />
@@ -43,7 +43,7 @@ export function PointEditorSheet({ point, index, onChange, onDelete, onClose }: 
           <button
             type="button"
             className={`editor__photo ${point.photoPreview ? 'editor__photo--filled' : ''}`}
-            onClick={gallery.requestPick}
+            onClick={requestPick}
           >
             {point.photoPreview ? (
               <>
@@ -111,7 +111,7 @@ export function PointEditorSheet({ point, index, onChange, onDelete, onClose }: 
           </div>
         </div>
       )}
-      {gallery.asking && <GalleryAsk onAllow={gallery.allow} onDeny={gallery.deny} />}
+      {asking && <GalleryAsk onAllow={allow} onDeny={deny} />}
     </Sheet>
   );
 }

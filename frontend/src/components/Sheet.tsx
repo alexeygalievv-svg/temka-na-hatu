@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Icon } from './Icon';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { hideSoftKeyboard } from '../lib/keyboard';
 import { useSheetReady } from '../lib/sheetOpen';
@@ -107,7 +108,6 @@ export function Sheet({ open, onClose, title, tall, children }: SheetProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
-            style={{ pointerEvents: ready ? 'auto' : 'none' }}
             onClick={ready ? onClose : undefined}
           />
           <motion.div
@@ -127,6 +127,9 @@ export function Sheet({ open, onClose, title, tall, children }: SheetProps) {
               if (info.offset.y > 90 || info.velocity.y > 500) onClose();
             }}
           >
+            <button type="button" className="sheet__close" aria-label="Закрыть" onClick={onClose}>
+              <Icon name="close" size={18} />
+            </button>
             <div
               className="sheet__handle"
               onPointerDown={(event) => {
