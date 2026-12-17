@@ -9,7 +9,7 @@ import { setBotCommands, setWebhook } from './telegramBot.js';
 
 const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
 
-await app.register(cors, { origin: true });
+await app.register(cors, { origin: true, methods: ['GET', 'HEAD', 'POST', 'PATCH'] });
 await app.register(multipart, {
   limits: { fileSize: 16 * 1024 * 1024, files: 1 },
 });
@@ -36,7 +36,7 @@ app.setErrorHandler((error: FastifyError, _request, reply) => {
 });
 
 try {
-  await app.listen({ port: env.port, host: '0.0.0.0' });
+  await app.listen({ port: env.port, host: process.env.LISTEN_HOST ?? '0.0.0.0' });
   if (env.publicWebhookUrl) {
     const webhookUrl = `${env.publicWebhookUrl}/api/telegram/webhook`;
     try {
