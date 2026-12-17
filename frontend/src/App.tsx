@@ -3,8 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import type { DraftPoint, IntroSettings, PublishProgress } from './types';
 import { DEFAULT_INTRO } from './types';
 import { getStartParam, getUserName, haptic } from './telegram';
-import { addPoint, createMap, uploadPhoto } from './api';
-import { compressImage, fileFromPreview, fileToDataUrl } from './lib/compressImage';
+import { addPoint, createMap, updateMap, uploadPhoto } from './api';
+import { compressImage, fileFromPreview } from './lib/compressImage';
 import { clearDraft, loadDraft, restorePoints, saveDraftDebounced, saveDraftNow } from './lib/draftStorage';
 import { BuilderScreen } from './screens/BuilderScreen';
 import { PreviewScreen } from './screens/PreviewScreen';
@@ -16,6 +16,14 @@ type Route =
   | { name: 'preview' }
   | { name: 'link'; link: string }
   | { name: 'viewer'; mapId: string };
+
+async function publishPhoto(mapId: string, photo: Pick<IntroSettings, 'photoFile' | 'photoPreview'>) {
+  if (!photo.photoFile && !photo.photoPreview) return null;
+  if (!photo.photoFile && photo.photoPreview?.startsWith('https://')) return photo.photoPreview;
+  const file = await fileFromPreview(photo.photoFile, photo.photoPreview);
+  if (!file) throw new Error('Не удалось прочитать фотографию. Выберите её ещё раз.');
+  return (await uploadPhoto(mapId, await compressImage(file))).url;
+}
 
 function Screen({ children }: { children: ReactNode }) {
   return (
@@ -74,47 +82,25 @@ export default function App() {
     setPublishError(null);
     try {
       setPublishing({ step: 'map' });
-      const introPreview = draft.intro.photoPreview;
-      let introPhotoDataUrl =
-        introPreview?.startsWith('data:image/') ? introPreview : undefined;
-      if (!introPhotoDataUrl) {
-        const introFile = await fileFromPreview(
-          draft.intro.photoFile,
-          introPreview,
-          'intro.jpg',
-        );
-        if (introFile) {
-          introPhotoDataUrl = await fileToDataUrl(await compressImage(introFile));
-        }
-      }
-
-      const mapPayload = {
+      const { id, link } = await createMap({
         title: draft.mapTitle.trim() || 'Карта воспоминаний',
         authorName: draft.authorName.trim() || getUserName(),
         introEyebrow: draft.intro.eyebrow,
         introMessage: draft.intro.message,
         introButton: draft.intro.buttonText,
-        introPhotoDataUrl,
-      };
-      let created: { id: string; link: string; introPhotoUrl?: string | null };
-      try {
-        created = await createMap(mapPayload);
-      } catch {
-        created = await createMap({ ...mapPayload, introPhotoDataUrl: undefined });
-      }
-      const { id, link } = created;
-      const createdIntroUrl = created.introPhotoUrl ?? null;
+      });
+
+      // Как и фото мест, обложка загружается файлом вне лимита JSON.
+      const createdIntroUrl = await publishPhoto(id, draft.intro);
+      if (createdIntroUrl) await updateMap(id, { introPhotoUrl: createdIntroUrl });
+
       const publishedPoints = [...draft.points];
       for (let i = 0; i < publishedPoints.length; i++) {
         const point = publishedPoints[i];
-        let photoUrl: string | null = null;
-        const pointFile = await fileFromPreview(point.photoFile, point.photoPreview, `photo-${i}.jpg`);
-        if (pointFile) {
+        if (point.photoFile || point.photoPreview?.startsWith('data:')) {
           setPublishing({ step: 'photo', index: i, total: publishedPoints.length });
-          photoUrl = (await uploadPhoto(id, await compressImage(pointFile))).url;
-        } else if (point.photoPreview?.startsWith('http')) {
-          photoUrl = point.photoPreview;
         }
+        const photoUrl = await publishPhoto(id, point);
         setPublishing({ step: 'point', index: i, total: publishedPoints.length });
         await addPoint(id, {
           title: point.title.trim() || `Место ${i + 1}`,
@@ -124,12 +110,18 @@ export default function App() {
           lat: point.lat,
           lng: point.lng,
           orderIndex: i,
+          lastPoint: i === publishedPoints.length - 1,
         });
         if (photoUrl && photoUrl !== point.photoPreview) {
-          if (point.photoPreview?.startsWith('blob:')) URL.revokeObjectURL(point.photoPreview);
           publishedPoints[i] = { ...point, photoFile: null, photoPreview: photoUrl };
         }
       }
+      // Пока публикация не закончена, все локальные фото нужны для повтора.
+      draft.points.forEach((point, i) => {
+        if (point !== publishedPoints[i] && point.photoPreview?.startsWith('blob:')) {
+          URL.revokeObjectURL(point.photoPreview);
+        }
+      });
       if (createdIntroUrl && draft.intro.photoPreview?.startsWith('blob:')) {
         URL.revokeObjectURL(draft.intro.photoPreview);
       }

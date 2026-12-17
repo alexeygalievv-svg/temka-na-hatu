@@ -13,7 +13,9 @@ function authHeaders(): Record<string, string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, init);
+  const response = await fetch(`${API_URL}${path}`, init).catch(() => {
+    throw new Error('Сервер недоступен. Проверьте соединение и попробуйте ещё раз.');
+  });
   if (!response.ok) {
     let message = `Ошибка ${response.status}`;
     try {
@@ -33,9 +35,8 @@ export function createMap(payload: {
   introEyebrow?: string;
   introMessage?: string;
   introButton?: string;
-  introPhotoDataUrl?: string;
 }) {
-  return request<{ id: string; link: string; introPhotoUrl?: string | null }>('/api/maps', {
+  return request<{ id: string; link: string }>('/api/maps', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({
@@ -44,7 +45,6 @@ export function createMap(payload: {
       introEyebrow: payload.introEyebrow,
       introMessage: payload.introMessage,
       introButton: payload.introButton,
-      introPhotoDataUrl: payload.introPhotoDataUrl,
     }),
   });
 }
@@ -72,6 +72,7 @@ export function addPoint(
     lat: number;
     lng: number;
     orderIndex: number;
+    lastPoint: boolean;
   },
 ) {
   return request<{ id: string }>(`/api/maps/${mapId}/points`, {

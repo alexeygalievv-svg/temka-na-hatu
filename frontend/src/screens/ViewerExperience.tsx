@@ -218,7 +218,7 @@ export function ViewerExperience({
               if (event.key === 'Enter' || event.key === ' ') openCard();
             }}
           >
-            <span className="viewer__caption-num">{tourIndex + 1}</span>
+            <span className="viewer__caption-num"><span>{tourIndex + 1}</span></span>
             <span className="viewer__caption-copy">
               <span className="viewer__caption-title">
                 {tourPoint.title || `Место ${tourIndex + 1}`}

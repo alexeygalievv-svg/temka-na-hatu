@@ -18,7 +18,7 @@ app.get('/api/health', async () => {
   const { error } = await supabase.from('maps').select('id').limit(1);
   return {
     ok: !error,
-    db: error ? error.message : 'ok',
+    db: error ? 'unavailable' : 'ok',
   };
 });
 
@@ -29,6 +29,9 @@ app.setErrorHandler((error: FastifyError, _request, reply) => {
   app.log.error(error);
   const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
   const message = error.message || 'Internal server error';
+  if (status >= 500 && /fetch failed|<!doctype html>/i.test(message)) {
+    return reply.code(503).send({ error: 'Хранилище карт временно недоступно. Попробуйте позже.' });
+  }
   reply.code(status).send({ error: message });
 });
 

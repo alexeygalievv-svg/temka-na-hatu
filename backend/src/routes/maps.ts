@@ -4,7 +4,7 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import { env } from '../env.js';
 import { supabase } from '../supabase.js';
 import { validateInitData, type TelegramUser } from '../telegramAuth.js';
-import { escapeHtml, mapOpenLink, mapShareLink, sendMessage } from '../telegramBot.js';
+import { escapeHtml, mapOpenLink, sendMessage } from '../telegramBot.js';
 import { checkSubscription } from '../subscription.js';
 
 /** Только буквы и цифры — безопасно для параметра startapp. */
@@ -101,7 +101,7 @@ async function requireUser(request: FastifyRequest, reply: FastifyReply): Promis
 async function requireOwnedMap(mapId: string, user: TelegramUser, reply: FastifyReply) {
   const { data: map, error } = await supabase
     .from('maps')
-    .select('id, owner_tg_id')
+    .select('id, owner_tg_id, title')
     .eq('id', mapId)
     .maybeSingle();
   if (error) throw error;
@@ -153,6 +153,7 @@ interface CreatePointBody {
   lat: number;
   lng: number;
   orderIndex: number;
+  lastPoint?: boolean;
 }
 
 export async function mapRoutes(app: FastifyInstance) {
@@ -217,23 +218,9 @@ export async function mapRoutes(app: FastifyInstance) {
       }
     }
 
-    const link = mapShareLink(id);
-    const title = escapeHtml(body.title?.trim() || 'Карта воспоминаний');
-    void sendMessage(
-      user.id,
-      `Карта «${title}» готова!\n\nСсылка для получателя:\n${link}`,
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Открыть карту', url: mapOpenLink(id) }]],
-        },
-      },
-    ).catch(() => {
-      /* пользователь мог ещё не писать боту /start */
-    });
-
     return reply.code(201).send({
       id,
-      link,
+      link: mapOpenLink(id),
       introPhotoUrl,
     });
   });
@@ -270,7 +257,8 @@ export async function mapRoutes(app: FastifyInstance) {
     if (!user) return;
 
     const { id: mapId } = request.params as { id: string };
-    if (!(await requireOwnedMap(mapId, user, reply))) return;
+    const map = await requireOwnedMap(mapId, user, reply);
+    if (!map) return;
 
     const body = request.body as CreatePointBody;
     if (
@@ -293,17 +281,27 @@ export async function mapRoutes(app: FastifyInstance) {
       lng: body.lng,
       order_index: body.orderIndex ?? 0,
     };
-    const { data: point, error } = await supabase.from('points').insert(row).select('id').single();
-    if (error && isMissingHappenedOn(error)) {
+    let result = await supabase.from('points').insert(row).select('id').single();
+    if (result.error && isMissingHappenedOn(result.error)) {
       const { happened_on: _unused, ...legacyRow } = row;
       void _unused;
-      const fallback = await supabase.from('points').insert(legacyRow).select('id').single();
-      if (fallback.error) throw fallback.error;
-      return reply.code(201).send({ id: fallback.data.id });
+      result = await supabase.from('points').insert(legacyRow).select('id').single();
     }
-    if (error || !point) throw error ?? new Error('Не удалось сохранить место');
+    if (result.error) throwDbError(result.error, 'Не удалось сохранить место');
 
-    return reply.code(201).send({ id: point.id });
+    // Уведомляем автора только после сохранения всех мест и фотографий.
+    if (body.lastPoint === true && user !== DEV_USER) {
+      const link = mapOpenLink(mapId);
+      void sendMessage(
+        user.id,
+        `Карта «${escapeHtml(map.title)}» готова!\n\nСсылка для получателя:\n${link}`,
+        { reply_markup: { inline_keyboard: [[{ text: 'Открыть карту', url: link }]] } },
+      ).catch(() => {
+        /* пользователь мог ещё не писать боту /start */
+      });
+    }
+
+    return reply.code(201).send({ id: result.data.id });
   });
 
   // Загрузка фото
