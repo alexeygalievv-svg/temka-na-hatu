@@ -165,7 +165,10 @@ button {
   position: absolute;
   inset: 0;
   z-index: 0;
-  /* Без filter/transform: иначе Яндекс не может двигать тайлы на своём слое. */
+  /* Без filter/transform: иначе Яндекс не может двигать тайлы на своём слое.
+     contain: кадры зума и перелёта пересчитываются только внутри карты,
+     не затрагивая панели и кнопки поверх неё. */
+  contain: strict;
   touch-action: none;
 }
 
@@ -252,101 +255,6 @@ button {
 
 .map-canvas__error button {
   margin-top: 12px;
-}
-
-/* ============ Пины ============ */
-
-.map-pin {
-  position: relative;
-  width: 40px;
-  height: 42px;
-  cursor: pointer;
-  box-sizing: border-box;
-  transform-origin: 50% 100%;
-  transform: translate(var(--fan-x, 0px), var(--fan-y, 0px)) rotate(var(--fan-angle, 0deg));
-  pointer-events: auto;
-}
-
-.map-pin--fan-under {
-  pointer-events: none;
-  cursor: default;
-}
-
-.map-pin--fan-top {
-  pointer-events: auto;
-}
-
-.map-pin--fan-top::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 72px;
-  height: 56px;
-  transform: translateX(-50%);
-  pointer-events: auto;
-}
-
-.map-pin__inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform-origin: 50% 100%;
-}
-
-.map-pin__heart-wrap {
-  position: relative;
-  width: 40px;
-  height: 42px;
-  pointer-events: none;
-}
-
-.map-pin__heart-svg {
-  display: block;
-  width: 40px;
-  height: 42px;
-}
-
-.map-pin__heart-shape {
-  fill: var(--terra);
-  stroke: #fff7ec;
-  stroke-width: 2.2px;
-}
-
-.map-pin__heart-num {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  transform: translate(-50%, -50%);
-  font-family: var(--font-ui);
-  font-weight: 800;
-  font-size: 12px;
-  line-height: 1;
-  color: #fff7ec;
-  pointer-events: none;
-}
-
-.map-pin__shadow {
-  position: absolute;
-  left: 50%;
-  bottom: -2px;
-  width: 18px;
-  height: 6px;
-  transform: translateX(-50%);
-  background: rgba(60, 35, 15, 0.35);
-  border-radius: 50%;
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-.map-pin--active .map-pin__heart-wrap {
-  transform: scale(1.16);
-}
-
-.map-pin--active .map-pin__shadow {
-  width: 22px;
-  height: 7px;
-  background: rgba(60, 35, 15, 0.42);
 }
 
 /* ============ Нижние панели ============ */
@@ -1688,27 +1596,4 @@ button {
   line-height: 1.45;
   text-align: center;
   color: var(--terra-deep);
-}
-
-.map-journey {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  color: var(--terra);
-  background: radial-gradient(ellipse at center, #ffefd5, #fffaf0);
-}
-
-.map-journey svg {
-  width: min(60%, 260px);
-}
-
-.map-journey.is-travelling path:first-of-type {
-  animation: route-travel 0.65s linear infinite;
-}
-
-@keyframes route-travel {
-  to { stroke-dashoffset: -36; }
 }
